@@ -63,9 +63,9 @@ def fetch_processed(url: str, dest: Path) -> Path:
     return dest
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=600, show_spinner=False)
 def remote_version(url: str) -> str:
-    """Empreinte de la publication, relue au plus une fois par heure : version.txt (écrit par la GitHub
+    """Empreinte de la publication, relue au plus toutes les 10 minutes : version.txt (écrit par la GitHub
     Action à chaque publication), ou à défaut le contenu de tournaments.csv (branche plus ancienne)."""
     once = HttpClient(max_retries=1, log=lambda _: None, sleep=lambda _: None)
     try:
@@ -93,7 +93,7 @@ def published_version(url: str) -> str:
 @st.cache_resource(max_entries=1, show_spinner="Téléchargement des données…")
 def remote_data(url: str, version: str) -> str:
     """Tables de la branche « data » (app en ligne), retéléchargées seulement quand la publication change :
-    une mise à jour apparaît dans l'heure, sans redémarrer l'app, et le classement n'est recalculé qu'alors."""
+    une mise à jour apparaît en 10 minutes, sans redémarrer l'app, et le classement n'est recalculé qu'alors."""
     return str(fetch_processed(url, Path(tempfile.mkdtemp(prefix="ptcgp-"))))
 
 

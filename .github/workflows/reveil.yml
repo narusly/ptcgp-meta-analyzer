@@ -2,7 +2,7 @@ name: réveil de l'app
 
 # Streamlit Community Cloud endort l'app après 12 h sans visite (page « Zzzz », à réveiller à la main).
 # Toutes les 3 h, un navigateur sans écran ouvre l'app, clique sur le bouton de réveil si elle dort et
-# attend le classement : elle reste éveillée et à jour (elle vérifie chaque heure les nouvelles données).
+# attend le classement : elle reste éveillée et à jour (elle vérifie toutes les 10 minutes les nouvelles données).
 on:
   schedule:
     - cron: "41 */3 * * *"

@@ -62,8 +62,8 @@ depuis 48 h ; GitHub lance souvent ces tâches avec plusieurs heures de retard),
 télécharge les nouveaux tournois, reconstruit les tables (niveau des joueurs compris), refait le
 backtest, vérifie que l'analyse tourne, puis publie les tables sur la branche [`data`](https://github.com/narusly/ptcgp-meta-analyzer/tree/data),
 réécrite en un seul commit : la branche `main` ne contient que le code. Un push qui change le calcul
-relance aussitôt la même mise à jour. L'app en ligne lit ses tables sur cette branche : elle relit chaque
-heure `version.txt`, réécrit à chaque publication, et ne retélécharge les tables (puis ne recalcule le
+relance aussitôt la même mise à jour. L'app en ligne lit ses tables sur cette branche : elle relit toutes
+les 10 minutes `version.txt`, réécrit à chaque publication, et ne retélécharge les tables (puis ne recalcule le
 classement) que s'il a changé, sans redémarrage. Comme Streamlit Community Cloud endort une app restée
 12 h sans visite, une seconde Action (`reveil.yml`) l'ouvre toutes les 3 h dans un navigateur sans écran
 (`scripts/reveil.py`, Playwright) et clique sur le bouton de réveil si besoin. Le cache brut reste dans le cache privé de GitHub
