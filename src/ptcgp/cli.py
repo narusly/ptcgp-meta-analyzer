@@ -73,6 +73,9 @@ def _stats(args: argparse.Namespace) -> None:
         label = data.formats.set_index("format_id").loc[args.format, "label"]
         print(f"Format « {label} » : règles pour tout le monde, méta de ses tournois")
     print(f"Période : {'depuis le ' + res.since if res.since else 'tout l’historique'} ; {len(window.tournaments)} tournois, {len(window.entries)} joueurs")
+    young = stats.young_expansion(data)
+    if args.format == stats.STANDARD and young is not None and res.since and res.since[:10] < young["release_date"][:10]:
+        print(stats.young_expansion_note(data, young, res.since))
     print(f"Lissage des matchups : κ = {res.model.kappa:.0f} manches fictives ; {len(res.model.decks)} decks suivis (dont « Autres »)")
     has_skill = "skill_diff" in data.matches and data.matches["skill_diff"].fillna(0).ne(0).any()
     print("Résultats corrigés du niveau des joueurs" if has_skill else "Pas de niveau des joueurs dans les tables (résultats bruts)")

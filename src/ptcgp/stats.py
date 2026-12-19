@@ -115,15 +115,45 @@ def format_ids(tournaments: pd.DataFrame) -> pd.Series:
 
 
 MIN_RECENT_PLAYERS = 300
+NEW_SET_MIN_DAYS = 7  # comme le backtest : avant une semaine de tournois, une extension n'a pas sa méta
+
+
+def young_expansion(data: Data) -> pd.Series | None:
+    """La dernière extension si les tournois standard la couvrent depuis moins de ``NEW_SET_MIN_DAYS``
+    jours (trop tôt pour un classement), sinon None."""
+    latest = latest_expansion(data.sets)
+    t = data.tournaments[format_ids(data.tournaments) == STANDARD]
+    if t.empty:
+        return None
+    covered = (pd.Timestamp(t["date"].max()[:10]) - pd.Timestamp(latest["release_date"])).days
+    return latest if covered < NEW_SET_MIN_DAYS else None
+
+
+def young_expansion_note(data: Data, young: pd.Series, since: str) -> str:
+    """Avertissement quand la période commence avant une extension toute neuve."""
+    name = young["name_fr"] if isinstance(young.get("name_fr"), str) else young["name"]
+    release = pd.Timestamp(young["release_date"])
+    count = len(select(data, since=young["release_date"]).tournaments)
+    return (
+        f"Nouvelle extension « {name} » sortie le {release:%d/%m/%Y} : seulement {count} tournoi(s) depuis, "
+        f"trop peu pour classer les decks. Le classement part donc du {pd.Timestamp(since):%d/%m/%Y} : les decks "
+        f"bâtis sur les nouvelles cartes y sont encore rares. La période passera d'elle-même à la nouvelle "
+        f"extension une semaine après sa sortie."
+    )
 
 
 def default_since(data: Data, format_id: str = STANDARD) -> str | None:
     """Début de période par défaut : la sortie de la dernière extension pour le standard et les formats
     « toutes extensions » (sans ex…), qui changent à chaque extension ; tout l'historique pour un format
     à extensions fixes (C1 seule, A1 à A3b…), ou pour un format « toutes extensions » qui compte moins
-    de ``MIN_RECENT_PLAYERS`` joueurs depuis la dernière extension."""
+    de ``MIN_RECENT_PLAYERS`` joueurs depuis la dernière extension. En standard, une extension sortie
+    depuis moins d'une semaine (``young_expansion``) laisse la place à la précédente, comme au backtest."""
     release = latest_expansion(data.sets)["release_date"]
     if format_id == STANDARD:
+        if young_expansion(data) is not None:
+            main = data.sets[data.sets["set"].str.match(MAIN_SET)].sort_values("release_date")
+            earlier = main[main["release_date"] < release]
+            return earlier["release_date"].iloc[-1] if len(earlier) else None
         return release
     row = data.formats[data.formats["format_id"] == format_id] if len(data.formats) else pd.DataFrame()
     fixed_sets = len(row) and isinstance(row.iloc[0]["sets"], str) and row.iloc[0]["sets"]

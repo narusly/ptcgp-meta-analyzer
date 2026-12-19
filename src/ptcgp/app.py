@@ -468,6 +468,9 @@ def header(data: stats.Data, res: stats.Analysis, params: dict) -> None:
     note = " Résultats corrigés du niveau des joueurs : les taux sont ceux d'un joueur moyen." if skill else ""
     if params["mode"] == CLASSE:
         st.caption(f"Format standard, {period}. Le filtre ne s'applique qu'à ton deck : tes adversaires gardent la vraie méta.{note}")
+        young = stats.young_expansion(data)
+        if young is not None and res.since and res.since[:10] < young["release_date"][:10]:
+            st.info(stats.young_expansion_note(data, young, res.since), icon="🆕")
     else:
         row = data.formats.set_index("format_id").loc[params["format_id"]]
         cal = " Correction du backtest mesurée sur le standard, appliquée telle quelle." if data.calibration is not None else ""

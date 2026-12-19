@@ -130,7 +130,8 @@ Deux modes :
 
 Le calcul est le même dans les deux cas :
 
-1. **Période et tournois.** Standard : depuis la sortie de la dernière extension. Format à extensions
+1. **Période et tournois.** Standard : depuis la sortie de la dernière extension, ou de la précédente
+   tant que la dernière a moins de 7 jours de tournois (comme au backtest ; l'app le signale). Format à extensions
    fixes : tout l'historique du format. Format « toutes extensions » (sans ex…) : depuis la dernière
    extension s'il compte au moins 300 joueurs sur cette période, sinon tout l'historique. Les tournois
    dont les bilans recalculés ne collent pas (moins de 95 %) sont écartés : ce sont des tournois par

@@ -25,7 +25,7 @@ from . import stats
 
 MIN_TEST_GAMES = 30  # un deck choisi doit avoir au moins 30 manches la semaine suivante pour être jugé
 CAL_MIN_GAMES = 100  # couples (semaine, deck) retenus pour la calibration
-TRAIN_MIN_DAYS = 7
+TRAIN_MIN_DAYS = stats.NEW_SET_MIN_DAYS  # une semaine de tournois depuis la dernière extension
 STRATEGIES = {
     "top1": "N° 1 de l'app",
     "top5": "Top 5 de l'app (moyenne)",

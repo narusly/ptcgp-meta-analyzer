@@ -219,3 +219,18 @@ def test_the_most_played_list_wins_unless_the_best_estimate_is_clearly_ahead():
     assert clear.clear and clear.chosen is estimated and clear.other is popular
     same = stats.ListChoice(popular, popular, 0.0, 0.0, 0.0)
     assert same.same and same.chosen is popular and same.other is None
+
+
+def test_a_brand_new_expansion_waits_a_week_before_becoming_the_default_period():
+    data = make_data()  # C1 sortie le 29 octobre
+    new = {"set": "C2", "series": "C", "name": "Silver Ocean", "name_fr": "Océans d'Argent", "release_date": "2026-11-10", "count": 1}
+    data.sets = pd.concat([data.sets, pd.DataFrame([new])], ignore_index=True)
+    data.tournaments.loc[:, "date"] = "2026-11-10T10:00:00.000Z"  # tournois le jour même de la sortie de C2
+    young = stats.young_expansion(data)
+    assert young["set"] == "C2"
+    assert stats.default_since(data) == "2026-10-29"  # l'extension précédente
+    note = stats.young_expansion_note(data, young, "2026-10-29")
+    assert "Océans d'Argent" in note and "10/11/2026" in note and "29/10/2026" in note
+    data.sets.loc[data.sets["set"] == "C2", "release_date"] = "2026-11-03"  # une semaine de tournois
+    assert stats.young_expansion(data) is None
+    assert stats.default_since(data) == "2026-11-03"
