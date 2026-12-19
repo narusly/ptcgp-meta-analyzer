@@ -1,10 +1,15 @@
 name: données
 
-# Chaque mardi : télécharge les nouveaux tournois Limitless, reconstruit les tables et les publie sur la
+# Chaque mardi : télécharge les nouveaux tournois Limitless, reconstruit les tables (le niveau des
+# joueurs se calcule ici, sur les vrais pseudos du cache), refait le backtest et publie les tables sur la
 # branche « data », que lit l'app en ligne (une seule mise à jour par semaine). Le cache brut (réponses
 # de l'API, avec les pseudos des joueurs) reste dans le cache privé de GitHub Actions : il n'est jamais
 # publié. Le vendredi, une simple lecture de ce cache l'empêche d'expirer (7 jours sans accès).
+# Un push qui change le calcul (src, pyproject, ce fichier) relance aussitôt la mise à jour.
 on:
+  push:
+    branches: [main]
+    paths: ["src/**", "pyproject.toml", ".github/workflows/donnees.yml"]
   schedule:
     - cron: "17 5 * * 2"   # mardi 05:17 UTC : les tournois du week-end sont terminés depuis 48 h
     - cron: "17 5 * * 5"   # vendredi 05:17 UTC : lecture du cache seulement, aucune requête à Limitless
@@ -56,6 +61,9 @@ jobs:
           path: data/raw
           key: raw-${{ github.run_id }}
 
+      - name: Backtest des semaines passées (corrige les taux affichés, voir calibration.json)
+        run: python -m ptcgp backtest
+
       - name: Vérifie que l'analyse tourne sur les nouvelles tables
         run: |
           python -m ptcgp stats --top 3
@@ -64,6 +72,7 @@ jobs:
       - name: Publie les tables sur la branche data (un seul commit, réécrit chaque semaine)
         run: |
           mkdir -p publish && cp -r data/processed publish/processed
+          echo "$(date -u +%FT%TZ) ${{ github.run_id }}" > publish/processed/version.txt  # l'app en ligne y voit la nouvelle version
           cd publish
           git init -q -b data
           git config user.name "github-actions[bot]"

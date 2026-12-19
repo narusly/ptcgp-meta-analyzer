@@ -36,19 +36,22 @@ def apply_style() -> None:
 
 
 def ranking_panel(ax, ranking: pd.DataFrame, title: str, subtitle: str, top: int) -> None:
-    """Points (victoire attendue) et segments (intervalle à 90 %), le meilleur en haut."""
-    r = ranking.head(top).iloc[::-1]
-    y = range(len(r))
+    """Points (victoire attendue) et segments (intervalle à 90 %), le meilleur en haut ; point plein
+    pour le groupe de tête, creux pour les autres."""
+    r = ranking.head(top).iloc[::-1].reset_index(drop=True)
+    y = pd.Series(range(len(r)))
+    lead = r["lead"].to_numpy() if "lead" in r else (y == len(r) - 1).to_numpy()
     ax.hlines(y, r["low"] * 100, r["high"] * 100, color=SERIES, linewidth=2)
-    ax.scatter(r["win_rate"] * 100, y, s=42, color=SERIES, zorder=3, edgecolor=SURFACE, linewidth=1.5)
+    ax.scatter(r.loc[lead, "win_rate"] * 100, y[lead], s=46, color=SERIES, zorder=3, edgecolor=SURFACE, linewidth=1.5)
+    ax.scatter(r.loc[~lead, "win_rate"] * 100, y[~lead], s=38, facecolor=SURFACE, edgecolor=SERIES, linewidth=1.8, zorder=3)
     ax.axvline(50, color=MUTED, linewidth=0.8, linestyle=(0, (3, 3)), zorder=1)
     ax.set_yticks(list(y), [f"{n}  " for n in r["name_fr"]])
     ax.xaxis.set_major_locator(mpl.ticker.MaxNLocator(integer=True))
-    ax.set_xlabel("Victoire attendue par manche (%)")
+    ax.set_xlabel("Victoire attendue par manche la semaine suivante (%)")
     ax.set_title(title, pad=22)
     ax.text(0, 1.02, subtitle, transform=ax.transAxes, color=INK_2, fontsize=9)
     best = r.iloc[-1]
-    label = f"P(meilleur) {best['p_best'] * 100:.0f} %"
+    label = f"groupe de tête : {int(lead.sum())} deck{'s' if lead.sum() > 1 else ''} (points pleins)"
     ax.annotate(label, (best["win_rate"] * 100, len(r) - 1), xytext=(0, 9), textcoords="offset points",
                 ha="center", va="bottom", color=INK_2, fontsize=9)
     ax.set_ylim(-0.6, len(r) - 0.1)  # place pour l'annotation, sous le sous-titre
@@ -63,8 +66,9 @@ def ranking_figure(data: stats.Data, path: Path, fmt: str = "C1", top: int = 8) 
     fig, (left, right) = plt.subplots(2, 1, figsize=(7.5, 9.2), gridspec_kw={"hspace": 0.55})
     n_std, n_fmt = len(standard.data.tournaments), len(special.data.tournaments)
     players = int(special.data.tournaments["players"].sum())
+    corrected = " · corrigé par le backtest" if data.calibration is not None else ""
     ranking_panel(left, standard.ranking, "Classé : méta des tournois standard",
-                  f"{n_std} tournois depuis la dernière extension · intervalle à 90 %", top)
+                  f"{n_std} tournois depuis la dernière extension · joueur moyen · intervalle à 90 %{corrected}", top)
     ranking_panel(right, special.ranking, f"Règles pour tout le monde : {label}",
                   f"{n_fmt} tournoi{'s' if n_fmt > 1 else ''}, {players} joueurs · une tout autre méta", top)
     path.parent.mkdir(parents=True, exist_ok=True)

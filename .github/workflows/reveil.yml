@@ -1,0 +1,35 @@
+name: réveil de l'app
+
+# Streamlit Community Cloud endort l'app après 12 h sans visite (page « Zzzz », à réveiller à la main).
+# Toutes les 3 h, un navigateur sans écran ouvre l'app, clique sur le bouton de réveil si elle dort et
+# attend le classement : elle reste éveillée et à jour (elle vérifie chaque heure les nouvelles données).
+on:
+  schedule:
+    - cron: "41 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reveil
+  cancel-in-progress: true
+
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python scripts/reveil.py
+      - name: Capture d'écran si le classement ne s'est pas affiché
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reveil
+          path: reveil.png
+          if-no-files-found: ignore

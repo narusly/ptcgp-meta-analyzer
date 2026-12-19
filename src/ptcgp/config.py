@@ -44,6 +44,10 @@ PROCESSED_FILES = (
     "sets.csv", "prints.csv", "cards.csv", "tournaments.csv", "formats.csv", "format_cards.csv",
     "entries.csv.gz", "deck_cards.csv.gz", "matches.csv.gz",
 )
+# Facultatifs : calibration des taux (python -m ptcgp backtest) et résumé du niveau des joueurs (build)
+OPTIONAL_FILES = ("calibration.json", "skill.json")
+# Écrit par la GitHub Action à chaque publication : l'app en ligne y voit qu'une mise à jour est sortie
+VERSION_FILE = "version.txt"
 
 # Codes d'extension de Limitless qui diffèrent de ceux de la base de cartes.
 LIMITLESS_SET_ALIASES = {"P-A": "PROMO-A", "P-B": "PROMO-B", "P-C": "PROMO-C"}

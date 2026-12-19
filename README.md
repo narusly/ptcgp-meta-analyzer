@@ -10,29 +10,37 @@ méta, matchups deck contre deck et taux de victoire attendu de chaque archétyp
 formats à règles spéciales (« Fusion Double seule », « De A1 à A3b »…) et les analyse à part.
 
 **[Ouvrir l'app](https://ptcgp-meta-analyzer.streamlit.app)** (consultable sur téléphone), mise à jour
-automatiquement chaque mardi.
+automatiquement chaque mardi et gardée éveillée.
 
 ![Classement des decks en classé et dans le format « Fusion Double seule », avec intervalles à 90 %](reports/figures/classement.png)
 
-## En bref (méta du 29 octobre au 18 novembre 2026, 69 tournois, 23 338 manches)
+## En bref
 
-| Deck (nom Limitless) | Victoire attendue en classé [IC 90 %] | P(meilleur deck) | Popularité |
-|---|---|---|---|
-| Méga-Altaria-ex Mentali (Mega Altaria ex Espeon) | 56,4 % [54,7 ; 58,0] | 29 % | 3,4 % |
-| Magnézone Miraidon-ex (Magnezone Miraidon ex) | 56,1 % [54,5 ; 57,6] | 18 % | 4,1 % |
-| Méga-Altaria-ex Amphinobi (Mega Altaria ex Greninja) | 55,8 % [54,2 ; 57,3] | 11 % | 3,9 % |
-| Hoopa ex Méga-Absol-ex (Hoopa ex Mega Absol ex) | 55,5 % [54,0 ; 56,9] | 5 % | 4,7 % |
-| Suicune-ex Glaivodo (Suicune ex Baxcalibur) | 55,2 % [53,7 ; 56,6] | 3 % | 5,3 % |
+**L'app vaut-elle quelque chose ?** Chaque lundi depuis septembre, on a refait le classement avec les
+seuls tournois d'avant, puis regardé comment ces decks s'en sont sortis la semaine suivante (9 semaines,
+taux par manche d'un joueur moyen, voir [Backtest](#backtest-et-calibration)) :
 
-- **Aucun deck ne domine.** Les cinq premiers se tiennent en 1,2 point, et le premier n'a que 29 % de
-  chances d'être vraiment le meilleur. Le deck le plus joué (Méga-Dracaufeu Y-ex Entei-ex, 9,6 % des
-  joueurs) ne figure pas dans ce haut de tableau.
-- **Les matchups comptent au-delà de la force globale.** Sur des tournois que le modèle n'avait pas
-  vus, le lissage vers Bradley-Terry prédit mieux que Bradley-Terry seul, que le taux brut et que le
-  pile ou face (gains significatifs, voir [Validation](#validation)).
-- **Une autre méta quand les règles changent pour tout le monde.** Dans le seul tournoi « Fusion Double
-  seule » (PMPT #51, 303 joueurs), le premier est Méga-Mewtwo X-ex Mew-ex : 55,0 % [51,9 ; 57,9], 49 % de
-  chances d'être le meilleur. Aucun des cinq decks ci-dessus n'y est jouable.
+| Si l'on avait pris… | Taux réel la semaine suivante | Mieux qu'un deck au hasard |
+|---|---|---|
+| le n° 1 de l'app | 53,2 % | 6 semaines sur 8 |
+| un deck de son top 5 | 52,9 % | 8 semaines sur 9 |
+| le deck le plus joué | 49,7 % | 3 semaines sur 9 |
+| un deck au hasard | 50,4 % | – |
+
+- **L'avance est réelle, mais modeste** : environ +2,5 points par manche face à un deck au hasard.
+- **Le n° 1 ne fait pas mieux que le reste du top 5** : à l'intérieur du groupe de tête, l'ordre tient
+  du hasard. L'app montre donc un **groupe de tête** (le n° 1 et les decks qui ont au moins 1 chance
+  sur 3 de faire mieux que lui), dans lequel on choisit le deck dont on a les cartes.
+- **Le modèle seul était deux fois trop optimiste** : il annonçait 57,0 % en moyenne pour son n° 1, qui
+  a fait 53,2 %. Les taux affichés sont corrigés d'autant (l'avance réelle vaut 0,48 fois l'avance prévue).
+- **Le deck le plus joué fait moins bien que le hasard** : tout le monde se prépare contre lui.
+- **Le niveau des joueurs compte** : un deck rare joué par des experts paraît meilleur qu'il n'est.
+  Suivre le niveau de chaque joueur prédit mieux les manches (gain significatif) et les taux affichés
+  sont ceux d'un joueur moyen.
+
+Classé, méta du 29 octobre au 9 décembre 2026 (105 tournois) : le groupe de tête compte 7 decks, de
+Méga-Altaria-ex Mentali (52,9 % [50,1 ; 55,6]) à Milobellus-ex Évoli-ex (51,8 %). Dans le seul tournoi
+« Fusion Double seule » (PMPT #51, 303 joueurs), la méta est tout autre : Méga-Mewtwo X-ex Mew-ex en tête.
 
 ## Données
 
@@ -50,18 +58,26 @@ formats non standard, la fiche `details` est aussi gardée : cartes bannies, tou
 ne gardent que les 120 jours précédant le tournoi le plus récent.
 
 **Mise à jour automatique.** Chaque mardi à 05:17 UTC (les tournois du week-end sont alors terminés
-depuis 48 h), une GitHub Action télécharge les nouveaux tournois, reconstruit les tables, vérifie que
-l'analyse tourne, puis publie les tables sur la branche [`data`](https://github.com/narusly/ptcgp-meta-analyzer/tree/data),
-réécrite en un seul commit : la branche `main` ne contient que le code. L'app en ligne lit ses tables
-sur cette branche et les rafraîchit chaque jour. Le cache brut reste dans le cache privé de GitHub
+depuis 48 h ; GitHub lance souvent ces tâches avec plusieurs heures de retard), une GitHub Action
+télécharge les nouveaux tournois, reconstruit les tables (niveau des joueurs compris), refait le
+backtest, vérifie que l'analyse tourne, puis publie les tables sur la branche [`data`](https://github.com/narusly/ptcgp-meta-analyzer/tree/data),
+réécrite en un seul commit : la branche `main` ne contient que le code. Un push qui change le calcul
+relance aussitôt la même mise à jour. L'app en ligne lit ses tables sur cette branche : elle relit chaque
+heure `version.txt`, réécrit à chaque publication, et ne retélécharge les tables (puis ne recalcule le
+classement) que s'il a changé, sans redémarrage. Comme Streamlit Community Cloud endort une app restée
+12 h sans visite, une seconde Action (`reveil.yml`) l'ouvre toutes les 3 h dans un navigateur sans écran
+(`scripts/reveil.py`, Playwright) et clique sur le bouton de réveil si besoin. Le cache brut reste dans le cache privé de GitHub
 Actions ; une lecture le vendredi l'empêche d'expirer, et s'il expirait quand même, l'Action
 retélécharge 90 jours de tournois (environ 2 h) sans rien casser.
 
-**Pseudos des joueurs.** L'analyse n'en a pas besoin : dans les tables, chaque pseudo devient un
-identifiant propre au tournoi (`p0001`, `p0002`… dans l'ordre du classement), et les réponses brutes de
-l'API ne sont jamais publiées. C'est une pseudonymisation, pas un anonymat (les classements restent
-publics sur Limitless), mais les pseudos ne sont pas recopiés en masse et un joueur ne peut pas être
-suivi d'un tournoi à l'autre dans nos tables.
+**Pseudos des joueurs.** Dans les tables, chaque pseudo devient un identifiant propre au tournoi
+(`p0001`, `p0002`… dans l'ordre du classement), et les réponses brutes de l'API ne sont jamais publiées.
+Le [niveau des joueurs](#niveau-des-joueurs), lui, a besoin de reconnaître un joueur d'un tournoi à
+l'autre : il se calcule pendant la mise à jour, sur le cache brut privé, et les tables ne gardent que
+l'écart de niveau entre les deux adversaires de chaque match (`skill_diff`, arrondi au centième), ni
+pseudo ni niveau individuel. C'est une pseudonymisation, pas un anonymat (les classements restent
+publics sur Limitless), mais les pseudos ne sont pas recopiés en masse et nos tables ne disent pas
+qui a joué quoi d'un tournoi à l'autre.
 
 ### Tables produites (`data/processed/`)
 
@@ -76,7 +92,10 @@ suivi d'un tournoi à l'autre dans nos tables.
 | `archetypes.csv` | archétype | identifiant et nom donnés par Limitless |
 | `entries.csv.gz` | joueur inscrit | archétype, bilan, classement |
 | `deck_cards.csv.gz` | carte d'une decklist | `card_id`, nombre d'exemplaires |
-| `matches.csv.gz` | match | joueurs, archétypes, vainqueur, manches gagnées |
+| `matches.csv.gz` | match | joueurs, archétypes, vainqueur, manches gagnées, écart de niveau des joueurs (`skill_diff`) |
+| `skill.json` | – | niveau des joueurs : σ retenu, gain de prévision (aucune donnée individuelle) |
+| `calibration.json` | – | backtest : taux réels par stratégie, correction des taux affichés |
+| `version.txt` | – | date et numéro de la publication (l'app en ligne y voit qu'une mise à jour est sortie) |
 
 ## Trois choix qui comptent
 
@@ -123,21 +142,32 @@ Le calcul est le même dans les deux cas :
 3. **Unité d'observation : la manche.** Chaque manche d'un match en deux manches gagnantes compte ; un
    match sans détail des manches vaut une manche (vérifié : ce ne sont pas des forfaits) ; un nul vaut
    une demi-victoire.
-4. **Force globale : modèle de Bradley-Terry.** P(A bat B) = πA / (πA + πB), estimé par l'algorithme MM
+4. **À joueurs égaux.** Chaque résultat est corrigé de l'écart de niveau des deux joueurs (voir
+   [Niveau des joueurs](#niveau-des-joueurs)) : pour n manches d'un deck d contre e avec un écart s, on
+   retire n · [σ(ℓ + s) − σ(ℓ)] victoires, où ℓ est le logit du taux de d contre e à joueurs égaux
+   (itéré trois fois depuis le taux observé). Tout ce qui suit travaille sur ces manches corrigées.
+5. **Force globale : modèle de Bradley-Terry.** P(A bat B) = πA / (πA + πB), estimé par l'algorithme MM
    de Hunter (2004).
-5. **Matchups lissés par Bayes empirique.** Un duel A contre B observé sur peu de manches est tiré vers
+6. **Matchups lissés par Bayes empirique.** Un duel A contre B observé sur peu de manches est tiré vers
    la prédiction de Bradley-Terry p0, avec un poids κ en manches fictives :
    P(A bat B) ~ Bêta(victoires + κ·p0, défaites + κ·(1 − p0)). κ maximise la vraisemblance
-   bêta-binomiale de tous les duels observés (κ = 33 sur la période actuelle).
-6. **Taux de victoire attendu** : moyenne des matchups pondérée par la popularité des decks adverses
+   bêta-binomiale de tous les duels observés (κ = 30 sur la période actuelle).
+7. **Taux de victoire attendu** : moyenne des matchups pondérée par la popularité des decks adverses
    (miroir à 50 %).
-7. **Incertitude** : 4 000 tirages de Monte-Carlo donnent un intervalle à 90 % et la probabilité que
+8. **Incertitude** : 4 000 tirages de Monte-Carlo donnent un intervalle à 90 % et la probabilité que
    chaque deck soit le meilleur. Chaque tirage prend d'abord les forces de Bradley-Terry dans leur loi
    normale approchée (écart-type tiré de l'information de Fisher), puis les matchups (lois bêta) et la
    méta (loi de Dirichlet). Sans la première étape, un format où κ est très grand figerait les matchups
    sur une prédiction supposée exacte : sur le format « sans ex », le premier deck (18 listes) avait un
    intervalle de ±0,6 point et 100 % de chances d'être le meilleur, contre [56,2 ; 69,6] et 36 % une
    fois corrigé.
+9. **Correction par le backtest.** Chaque tirage devient 50 % + 0,48 · (tirage − 50 %), plus un écart
+   N(0, (1,7 pt)²) que l'incertitude du modèle n'explique pas (dérive de la méta d'une semaine à l'autre).
+   Les deux valeurs sont remesurées chaque semaine (voir [Backtest](#backtest-et-calibration)). Le
+   classement ne change pas ; les taux, les intervalles et P(meilleur) deviennent ceux de la semaine
+   suivante.
+10. **Groupe de tête** : le n° 1 et les decks qui font mieux que lui dans au moins un tirage sur trois
+    (colonne « Devant le n° 1 »).
 
 **Réserve de ton deck.** Une liste est jouable si chacune de ses cartes existe dans une extension
 cochée. Les 7 dresseurs vendus en boutique (Poké Ball, Recherches Professorales, Potion, Vitesse +,
@@ -172,10 +202,63 @@ ainsi :
 L'autre liste candidate reste affichée dans un onglet, avec l'écart entre les deux et les cartes qui
 changent.
 
-### Validation
+### Niveau des joueurs
+
+Un taux de victoire mélange la force du deck et le niveau de ceux qui le jouent. Pour les séparer, on
+suit chaque joueur d'un tournoi à l'autre avec un filtre de Kalman approché, dans l'esprit de Glicko :
+pour une manche entre le joueur a (deck d) et le joueur b (deck e),
+logit P(a gagne) = (θd + Ra) − (θe + Rb), où R est le niveau du joueur et θ la force du deck (propre
+au standard, au sans ex, ou à chaque tournoi CUSTOM). A priori, R ~ N(0, σ²) pour un nouveau joueur et
+θ ~ N(0, 0,3²) pour un nouveau deck. Les tournois sont parcourus dans l'ordre : après chacun, un pas de
+Newton avec l'a priori met à jour les decks (miroirs exclus), puis les joueurs, et la variance de
+chacun baisse avec l'information accumulée ; entre deux tournois, elle remonte lentement (σ² en un an
+pour un joueur, 0,3² en 60 jours pour un deck). L'écart publié pour un match est celui d'**avant** le
+tournoi : il n'utilise aucun résultat postérieur.
+
+σ est choisi en prévoyant chaque tournoi avec les niveaux d'avant (perte logarithmique par manche, hors
+quatre premières semaines). Sur 455 tournois et 3 289 joueurs (`python -m ptcgp build`) :
+
+| σ (logit par manche) | 0 (decks seuls) | 0,2 | **0,3** | 0,4 | 0,5 | 0,8 |
+|---|---|---|---|---|---|---|
+| Perte logarithmique | 0,6899 | 0,6820 | **0,6819** | 0,6826 | 0,6837 | 0,6874 |
+
+Gain face aux decks seuls : 0,0079 par manche [0,0069 ; 0,0091] (IC 95 %, bootstrap sur les tournois),
+plus que le gain du lissage des matchups sur Bradley-Terry seul (0,0050, voir
+[Validation des matchups](#validation-des-matchups)). Un joueur à +1 σ gagne environ 57 % de ses manches
+contre un joueur moyen, à deck égal. Si connaître les joueurs n'aidait pas à prévoir, σ = 0 et aucune
+correction ne serait faite.
+
+### Backtest et calibration
+
+Chaque lundi c depuis septembre, le classement du standard est refait avec les seuls tournois d'avant
+c, depuis la sortie de la dernière extension (au moins 7 jours), puis comparé au taux réel de chaque deck
+sur les tournois de [c, c + 7 j), par manche et à joueurs égaux. Les semaines où sort une extension sont
+écartées. 9 semaines du 7 septembre au 30 novembre (`python -m ptcgp backtest`) :
+
+| Stratégie | Taux réel | Écart au hasard | Bat le hasard |
+|---|---|---|---|
+| N° 1 de l'app | 53,2 % | +2,8 pt ± 1,0 | 6 / 8 |
+| Top 5 de l'app (moyenne) | 52,9 % | +2,6 pt ± 0,5 | 8 / 9 |
+| Deck le plus joué | 49,7 % | −0,6 pt ± 0,8 | 3 / 9 |
+| Deck au hasard (parmi ceux classés) | 50,4 % | – | – |
+
+Une semaine, le n° 1 (Giratina-ex Indeedee-ex) n'a presque plus été joué : elle ne compte pas pour lui.
+Le n° 1 était annoncé à 57,0 % en moyenne pour 53,2 % réels. Sur les 162 couples (semaine, deck) d'au
+moins 100 manches, l'avance réelle sur 50 % vaut **0,48 fois** l'avance prévue (droite passant par 50 %,
+pondérée par les manches) : le deck en tête l'est en partie par chance, et la méta réagit. Après cette
+correction, il reste un écart de 1,7 point que ni l'échantillonnage ni l'incertitude du modèle
+n'expliquent. Ces deux valeurs, écrites dans `calibration.json`, corrigent les taux affichés.
+
+Le niveau des joueurs change surtout les decks rares : sans lui, le n° 1 aurait fait 52,6 % la semaine
+suivante (à joueurs égaux), contre 53,2 % avec ; le top 5, 52,9 % dans les deux cas. Ce gain reste dans
+le bruit sur 9 semaines (`python -m ptcgp backtest --compare`) ; c'est le gain de prévision des manches
+(ci-dessus) qui justifie la correction.
+
+### Validation des matchups
 
 Modèles appris sur les tournois du 29 octobre au 10 novembre, testés sur ceux du 11 au 18 novembre
-(23 tournois, 6 538 manches ; `python -m ptcgp stats --validate`). Plus bas = meilleur.
+(23 tournois, 6 538 manches, avant la correction du niveau des joueurs ; `python -m ptcgp stats --validate`).
+Plus bas = meilleur.
 
 | Modèle | Perte logarithmique | Score de Brier |
 |---|---|---|
@@ -255,11 +338,14 @@ impressions que Poképédia et TCGdex nomment tous deux, une seule diffère (Deb
 
 - **Réglages** (colonne de gauche) : mode, période, extensions de ton deck, promos d'événement (en
   classé), format, extensions et cartes permises (dans un format spécial), tolérance.
-- **Ton deck recommandé** (en haut) : le meilleur deck pour ces réglages et sa **liste complète de 20
-  cartes**, avec la version de chaque carte à chercher en jeu (« B1-102 », « P-A-005 »), les cartes hors
-  de ta réserve, et la liste à copier.
-- **Classement** : victoire attendue avec son intervalle à 90 %, P(meilleur), popularité, listes
-  jouables, pires matchups, et un graphique des intervalles.
+- **Groupe de tête** (en haut) : les decks entre lesquels le hasard ne permet pas de trancher ; on
+  choisit celui à afficher, avec sa **liste complète de 20 cartes**, la version de chaque carte à
+  chercher en jeu (« B1-102 », « P-A-005 »), les cartes hors de ta réserve, et la liste à copier.
+- **Classement** : victoire attendue la semaine suivante avec son intervalle à 90 %, chances de faire
+  mieux que le n° 1, P(meilleur), popularité, listes jouables, pires matchups, et un graphique des
+  intervalles (points pleins : groupe de tête).
+- **Ce que valent ces chiffres** : le backtest des semaines passées, n° 1 et top 5 de l'app contre un
+  deck au hasard et le deck le plus joué.
 - **Détail d'un deck** : tous ses matchups du pire au meilleur, avec leur intervalle et le nombre de
   manches observées ; onglets « Liste conseillée », l'autre liste candidate (« Meilleure estimée » ou
   « La plus jouée ») et « Effet des cartes ».
@@ -273,8 +359,13 @@ impressions que Poképédia et TCGdex nomment tous deux, une seule diffère (Deb
   tout neuf n'a aucune donnée.
 - Les règles qui ne portent pas sur les extensions (types, Pokémon seulement, PV) ne sont pas détectées.
 - Les tournois Dual Deck sont écartés, alors que leurs appariements disent quel deck a joué chaque manche
-  (18 tournois et 2 168 joueurs depuis Dual Fusion) : une piste pour plus tard.
-- Les chiffres de ce README datent du 21 novembre 2026 ; l'app, elle, suit la méta chaque semaine.
+  (48 tournois dans les tables actuelles) : une piste pour plus tard.
+- Le niveau d'un joueur ne se voit que dans ses tournois Limitless : un nouveau venu compte comme un
+  joueur moyen. Le taux affiché est celui d'un joueur moyen, pas le tien : ton aisance avec un deck
+  compte autant que l'écart entre les decks du groupe de tête.
+- La correction du backtest est mesurée sur 9 semaines du standard, et appliquée telle quelle aux
+  formats spéciaux.
+- Les chiffres de ce README datent du 12 décembre 2026 ; l'app, elle, suit la méta chaque semaine.
 
 ## Utilisation
 
@@ -289,7 +380,9 @@ python -m ptcgp stats --sets C1,B4b --tolerance 2   # seulement Dual Fusion et l
 python -m ptcgp stats --event-promos                # avec les promos d'événement
 python -m ptcgp formats             # formats à règles spéciales détectés
 python -m ptcgp stats --format C1   # classement dans le format « Fusion Double seule »
-python -m ptcgp stats --validate    # test sur les tournois les plus récents
+python -m ptcgp stats --validate    # test des matchups sur les tournois les plus récents
+python -m ptcgp backtest            # le deck conseillé gagnait-il la semaine suivante ? (calibration.json)
+python -m ptcgp backtest --compare  # idem, avec et sans le niveau des joueurs
 python -m ptcgp figures             # figure du README (reports/figures/classement.png)
 pytest -q
 ```

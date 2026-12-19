@@ -25,6 +25,7 @@ Deux modes :
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter
@@ -59,6 +60,26 @@ class Data:
     matches: pd.DataFrame
     formats: pd.DataFrame = field(default_factory=pd.DataFrame)
     format_cards: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["format_id", "card_id", "lists", "share"]))
+    skill: bool = True  # corriger les résultats du niveau des joueurs (colonne skill_diff des matchs)
+    calibration: Calibration | None = None  # correction des taux affichés, mesurée par le backtest
+
+
+@dataclass
+class Calibration:
+    """Ce que le backtest a mesuré (voir backtest.py) : sur les semaines suivantes, l'avance réelle d'un
+    deck sur 50 % ne vaut que ``slope`` fois l'avance prévue, et les taux réels s'écartent encore des
+    prévisions corrigées de ``noise`` (écart-type, en proportion) au-delà de l'incertitude du modèle."""
+
+    slope: float = 1.0
+    noise: float = 0.0
+    info: dict = field(default_factory=dict)  # le reste du fichier calibration.json
+
+    @classmethod
+    def read(cls, path: Path) -> "Calibration | None":
+        if not path.exists():
+            return None
+        info = json.loads(path.read_text(encoding="utf-8"))
+        return cls(float(info["slope"]), float(info["noise"]), info)
 
 
 def load(processed: Path) -> Data:
@@ -76,6 +97,7 @@ def load(processed: Path) -> Data:
         deck_cards=pd.read_csv(processed / "deck_cards.csv.gz"),
         matches=pd.read_csv(processed / "matches.csv.gz"),
         **{name: pd.read_csv(path) for name, path in optional.items() if path.exists()},
+        calibration=Calibration.read(processed / "calibration.json"),
     )
 
 
@@ -245,19 +267,50 @@ def games_long(data: Data, legal: pd.Series, decks: pd.Index) -> pd.DataFrame:
 
     s1, s2 = side("player1"), side("player2")
     tid = m["tournament_id"].to_numpy()
+    use_skill = data.skill and "skill_diff" in m
+    diff = m["skill_diff"].fillna(0.0).to_numpy(dtype=float) if use_skill else np.zeros(len(m))
     long = pd.concat(
         [
             pd.DataFrame({"deck": s1["deck"], "legal": s1["legal"], "opp": s2["deck"], "wins": wins1, "n": n,
-                          "tournament_id": tid, "player": m["player1"].to_numpy()}),
+                          "tournament_id": tid, "player": m["player1"].to_numpy(), "skill": diff}),
             pd.DataFrame({"deck": s2["deck"], "legal": s2["legal"], "opp": s1["deck"], "wins": n - wins1, "n": n,
-                          "tournament_id": tid, "player": m["player2"].to_numpy()}),
+                          "tournament_id": tid, "player": m["player2"].to_numpy(), "skill": -diff}),
         ],
         ignore_index=True,
     )
     long = long.dropna(subset=["deck", "opp"])
     long = long[long["deck"] != long["opp"]]
     long["legal"] = long["legal"].fillna(False).astype(bool)
+    if use_skill:
+        long["wins"] = skill_adjusted_wins(long)
     return long
+
+
+def skill_adjusted_wins(long: pd.DataFrame, iters: int = 3) -> np.ndarray:
+    """Manches gagnées, corrigées de l'écart de niveau des joueurs (voir skill.py).
+
+    Pour une ligne (deck d contre e, écart de niveau s en logit, n manches), on retire les victoires
+    dues au niveau : n · [σ(ℓ + s) − σ(ℓ)], où ℓ est le logit du taux de d contre e à joueurs égaux.
+    Ce taux dépend lui-même de la correction : on part du taux observé et on itère. Les deux côtés d'un
+    même match restent symétriques (d gagne ce que e perd).
+
+    Une ligne seule peut sortir de [0, n] (une défaite contre un joueur bien plus faible coûte plus
+    qu'une manche) : seules les sommes ont un sens, et elles sont ramenées dans [0, n] là où on les
+    calcule (``pair_matrices``, ``evaluate_matchups``).
+    """
+    s = long["skill"].to_numpy(dtype=float)
+    wins, n = long["wins"].to_numpy(dtype=float), long["n"].to_numpy(dtype=float)
+    if not np.any(s):
+        return wins
+    pair, _ = pd.factorize(pd.MultiIndex.from_arrays([long["deck"], long["opp"]]))
+    adjusted = wins
+    for _ in range(iters):
+        total, games = np.bincount(pair, adjusted), np.bincount(pair, n)
+        rate = (np.clip(total, 0, games) + 1) / (games + 2)
+        logit = np.log(rate / (1 - rate))[pair]
+        excess = n * (1 / (1 + np.exp(-(logit + s))) - 1 / (1 + np.exp(-logit)))
+        adjusted = wins - excess
+    return adjusted
 
 
 def pair_matrices(long: pd.DataFrame, decks: list[str]) -> tuple[np.ndarray, np.ndarray]:
@@ -269,7 +322,7 @@ def pair_matrices(long: pd.DataFrame, decks: list[str]) -> tuple[np.ndarray, np.
     for (d, o), row in agg.iterrows():
         W[index[d], index[o]] = row["wins"]
         N[index[d], index[o]] = row["n"]
-    return W, N
+    return np.clip(W, 0, N), N  # corrigées du niveau, les victoires peuvent sortir de [0, N] (voir skill_adjusted_wins)
 
 
 # --------------------------------------------------------------------------- modèles
@@ -402,7 +455,8 @@ def evaluate_matchups(
         rows = long[long["deck"] == d]
         for flag, (w_out, n_out) in ((True, (WL, NL)), (False, (WC, NC))):
             g = rows[rows["legal"] == flag].groupby("opp")[["wins", "n"]].sum()
-            w_out[c], n_out[c] = g["wins"].reindex(decks, fill_value=0).to_numpy(), g["n"].reindex(decks, fill_value=0).to_numpy()
+            n_out[c] = g["n"].reindex(decks, fill_value=0).to_numpy()
+            w_out[c] = np.clip(g["wins"].reindex(decks, fill_value=0).to_numpy(), 0, n_out[c])
 
     def beta_params(p0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Paramètres a, b des matchups des candidats pour une matrice p0 donnée (…, C, K)."""
@@ -469,6 +523,35 @@ def evaluate_matchups(
 def evaluate(model: Model, data: Data, legal: pd.Series, min_lists: int = 10, draws: int = 4000, seed: int = 0) -> pd.DataFrame:
     """Classement seul (voir ``evaluate_matchups``)."""
     return evaluate_matchups(model, data, legal, min_lists, draws, seed)[0]
+
+
+LEAD_CHANCE = 1 / 3  # groupe de tête : au moins 1 chance sur 3 de faire mieux que le n° 1
+
+
+def calibrate(ranking: pd.DataFrame, matchups: Matchups, cal: Calibration | None, seed: int = 2) -> tuple[pd.DataFrame, Matchups]:
+    """Taux attendus pour la semaine suivante, corrigés de ce que le backtest a mesuré, et groupe de tête.
+
+    Sur des semaines que le modèle n'avait pas vues, l'avance d'un deck sur 50 % ne vaut qu'une
+    fraction ``slope`` de l'avance prévue : le deck en tête l'est en partie par chance, et la méta
+    réagit. Chaque tirage du taux attendu devient 50 % + slope · (tirage − 50 %), plus un écart
+    N(0, noise²) que l'incertitude du modèle n'explique pas (dérive de la méta d'une semaine à
+    l'autre). Le classement ne change pas (la correction est la même pour tous) ; les intervalles et
+    P(meilleur) en tiennent compte. Sans calibration (``cal=None``), les tirages restent ceux du modèle.
+
+    ``p_ahead`` : part des tirages où le deck fait mieux que le n° 1. ``lead`` : groupe de tête, le n° 1
+    et les decks qui ont au moins ``LEAD_CHANCE`` de faire mieux que lui.
+    """
+    ranking = ranking.reset_index(drop=True).assign(model_rate=ranking["win_rate"].to_numpy())
+    draws = matchups.expected_draws[list(ranking["deck"])].to_numpy()
+    if cal is not None:
+        rng = np.random.default_rng(seed)
+        draws = 0.5 + cal.slope * (draws - 0.5) + rng.standard_normal(draws.shape) * cal.noise
+        ranking["win_rate"] = 0.5 + cal.slope * (ranking["win_rate"] - 0.5)
+        ranking["low"], ranking["high"] = np.quantile(draws, [0.05, 0.95], axis=0)
+        ranking["p_best"] = np.bincount(draws.argmax(axis=1), minlength=len(ranking)) / len(draws)
+    ranking["p_ahead"] = (draws > draws[:, [0]]).mean(axis=0)
+    ranking["lead"] = (ranking.index == 0) | (ranking["p_ahead"] >= LEAD_CHANCE)
+    return ranking, replace(matchups, expected_draws=pd.DataFrame(draws, columns=list(ranking["deck"])))
 
 
 # --------------------------------------------------------------------------- listes exactes
@@ -961,13 +1044,16 @@ def analyze(
     seed: int = 0,
     format_id: str = STANDARD,
     pool: Pool | None = None,
+    lists: bool = True,
 ) -> Analysis:
     """Classement des decks d'un format (par défaut le standard, pour le classé).
 
     La réserve de son deck est ``pool`` si elle est donnée ; sinon, en standard, les extensions
     ``sets`` (None : toutes), les dresseurs de boutique, et les promos d'événement si ``event_promos`` ;
     dans un autre format, la réserve du format. ``max_missing`` : exemplaires hors réserve tolérés dans
-    une liste (à trouver ou remplacer).
+    une liste (à trouver ou remplacer). Les taux sont corrigés par ``data.calibration`` (mesurée sur
+    le standard, appliquée telle quelle aux autres formats) quand elle existe. ``lists=False`` saute
+    l'estimation des listes exactes (plus rapide).
     """
     since = since or default_since(data, format_id)
     window = select(data, since, format_id=format_id)
@@ -976,5 +1062,7 @@ def analyze(
         pool = user_pool(data, sets, event_promos) if format_id == STANDARD else rules_pool(data, format_id)
     legal = legal_entries(window, pool, max_missing)
     ranking, matchups = evaluate_matchups(model, window, legal, min_lists=min_lists, draws=draws, seed=seed)
-    lists = list_effects(model, matchups, window, legal) if matchups is not None else None
+    if matchups is not None:
+        ranking, matchups = calibrate(ranking, matchups, data.calibration)
+    lists = list_effects(model, matchups, window, legal) if matchups is not None and lists else None
     return Analysis(window, model, legal, pool, ranking, matchups, format_id, since, lists)
