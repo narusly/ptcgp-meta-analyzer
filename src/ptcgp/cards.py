@@ -1,6 +1,9 @@
 """Base de cartes : impressions, cartes et extensions.
 
-Source : https://github.com/flibustier/pokemon-tcg-pocket-database (licence MIT). Noms français :
+Source : https://github.com/flibustier/pokemon-tcg-pocket-database (licence MIT). ``cards.json`` liste
+toutes les cartes dès le jour de sortie d'une extension ; ``cards.extra.json`` (type, faiblesse, PV…)
+arrive parfois plusieurs jours après. On part donc du premier, complété par le second, puis par les
+fiches de https://pocket.limitlesstcg.com pour les Pokémon encore sans détails. Noms français :
 Poképédia (https://www.pokepedia.fr, licence CC BY-NC-SA 3.0), qui liste toutes les cartes de chaque
 extension Pocket ; à défaut TCGdex (https://tcgdex.dev, jusqu'à B2a), puis les traductions de la base.
 
@@ -22,11 +25,14 @@ from typing import Callable
 
 import pandas as pd
 
-from .config import CARDS_REPO, LIMITLESS_SET_ALIASES, POKEPEDIA_API, SHOP_PRINTS, TCGDEX_API, TCGDEX_SERIES
+from .config import CARDS_REPO, LIMITLESS_CARDS, LIMITLESS_SET_ALIASES, POKEPEDIA_API, SHOP_PRINTS, TCGDEX_API, TCGDEX_SERIES
 from .http import HttpClient
 
 IMAGE_ID = re.compile(r"^c([A-Z]+)_\d+_(\d{6})_\d{2}_")
-CARD_FILES = ("cards.extra.json", "sets.json")
+BASE_FILE, EXTRA_FILE = "cards.json", "cards.extra.json"
+CARD_FILES = (BASE_FILE, EXTRA_FILE, "sets.json")
+LIMITLESS_FILE = "limitless_cards.json"  # détails lus sur les fiches de Limitless, gardés en cache
+MAX_LIMITLESS_CARDS = 400  # fiches lues au plus par mise à jour (une par seconde)
 FRENCH_FILE = "cards.fr.json"
 TCGDEX_DIR = "tcgdex_fr"
 POKEPEDIA_DIR = "pokepedia"
@@ -56,6 +62,110 @@ def clean_name(name: str) -> str:
     return name.replace("’", "'").strip()
 
 
+def details_missing(card: dict) -> bool:
+    return card["type"] == "pokemon" and not card.get("element")
+
+
+def merge_cards(base: list[dict], extra: list[dict], limitless: dict[str, dict] | None = None) -> list[dict]:
+    """Toutes les impressions de ``base``, avec les détails connus de chacune.
+
+    Une carte sans fiche détaillée reprend celle d'une autre impression de la même carte (même
+    identifiant), puis la fiche de Limitless. Sa catégorie se lit dans son identifiant (PK : Pokémon,
+    TR : Dresseur ; pour un Dresseur déjà connu sous ce nom, sa vraie catégorie).
+    """
+    key = lambda c: (c["set"], int(c["number"]))
+    known = {key(c): c for c in extra}
+    same_card, same_name = {}, {}
+    for c in extra:
+        same_card.setdefault(card_id_from_image(c["image"]), c)
+        same_name.setdefault(clean_name(c["name"]), c)
+    fields = ("element", "type", "stage", "health", "retreatCost", "weakness", "evolvesFrom")
+    out = []
+    listed = {key(b) for b in base}
+    for c in list(base) + [c for c in extra if key(c) not in listed]:
+        detail = known.get(key(c)) or {}
+        twin = same_card.get(print_card_id(c)) or {}
+        merged = {**c, **{f: twin[f] for f in fields if f in twin}, **detail}
+        if "type" not in merged:
+            pokemon = print_card_id(c).startswith("PK")
+            merged["type"] = "pokemon" if pokemon else (same_name.get(clean_name(c["name"])) or {}).get("type", "trainer")
+        if details_missing(merged):
+            merged.update((limitless or {}).get(f"{c['set']}-{int(c['number'])}") or {})
+        out.append(merged)
+    return out
+
+
+def add_unknown(base: list[dict], sets_json: dict, seen: dict) -> tuple[list[dict], dict]:
+    """Complète la base avec des cartes déjà jouées en tournoi mais qu'elle ne connaît pas encore.
+
+    Les premiers jours d'une extension, la base peut être en retard : sans cela, un deck qui joue une
+    carte inconnue passerait pour injouable. ``seen`` : voir ``build.cards_seen``. L'identifiant est alors
+    provisoire (``PK_C2-012``) ; il disparaît dès que la base connaît la carte.
+    """
+    known = {(c["set"], int(c["number"])) for c in base}
+    new = {k: v for k, v in sorted(seen.items()) if k not in known}
+    if not new:
+        return base, sets_json
+    codes = {s["code"] for group in sets_json.values() for s in group}
+    sets_json = {k: list(v) for k, v in sets_json.items()}
+    for code in dict.fromkeys(s for s, _ in new):
+        if code not in codes:
+            first = min(v["date"] for (s, _), v in new.items() if s == code)
+            sets_json.setdefault(code[:1], []).append({"code": code, "releaseDate": first, "count": None, "name": {"en": code, "fr": code}})
+    extra = []
+    for (code, number), v in new.items():
+        prefix = "PK" if v["section"] == "pokemon" else "TR"
+        extra.append({"set": code, "number": number, "name": v["name"], "card_id": f"{prefix}_{code}-{number:03d}", "image": "", "packs": []})
+    return list(base) + extra, sets_json
+
+
+def print_card_id(card: dict) -> str:
+    return card.get("card_id") or card_id_from_image(card["image"])
+
+
+def parse_limitless_card(page: str) -> dict:
+    """Type, PV, stade, faiblesse et retraite d'un Pokémon, lus sur sa fiche de Limitless.
+
+    Un Pokémon à deux types (depuis C2) est noté « fire/psychic »."""
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page[page.find('class="card-text-title"'):]))
+    out: dict = {}
+    if m := re.search(r"- ([A-Z][a-z]+(?:/[A-Z][a-z]+)*) - (\d+) HP", text):
+        out.update(element=m.group(1).lower(), health=int(m.group(2)))
+    if m := re.search(r"Pok[ée]mon - (Basic|Stage (\d))", text):
+        out["stage"] = int(m.group(2) or 0)
+    if m := re.search(r"Weakness: ([A-Z][a-z]+)", text):
+        if m.group(1).lower() != "none":
+            out["weakness"] = m.group(1).lower()
+    if m := re.search(r"Retreat: (\d)", text):
+        out["retreatCost"] = int(m.group(1))
+    return out
+
+
+def download_limitless(client: HttpClient, dest: Path, cards: list[dict], log: Callable[[str], None] = print) -> dict[str, dict]:
+    """Fiches Limitless des Pokémon encore sans type ni faiblesse (une requête par seconde, puis cache)."""
+    path = dest / LIMITLESS_FILE
+    cache = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    alias = {v: k for k, v in LIMITLESS_SET_ALIASES.items()}
+    todo = [c for c in cards if details_missing(c) and "element" not in cache.get(f"{c['set']}-{int(c['number'])}", {})][:MAX_LIMITLESS_CARDS]
+    failures = 0
+    for c in todo:
+        code, number = alias.get(c["set"], c["set"]), int(c["number"])
+        try:
+            found = parse_limitless_card(client.get_bytes(f"{LIMITLESS_CARDS}/{code}/{number}").decode("utf-8", "replace"))
+        except Exception as err:
+            failures += 1
+            if failures >= 3:  # site indisponible : on n'insiste pas, la prochaine mise à jour réessaiera
+                log(f"Fiches de Limitless indisponibles ({err})")
+                break
+            continue
+        if found:
+            cache[f"{c['set']}-{number}"] = found
+    if todo:
+        log(f"Fiches de cartes lues sur Limitless : {len(todo)} demandées")
+        path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    return cache
+
+
 def download(client: HttpClient, dest: Path, log: Callable[[str], None] = print) -> dict:
     """Télécharge la base au dernier commit de ``main`` et note ce commit dans ``source.json``."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -76,6 +186,9 @@ def download(client: HttpClient, dest: Path, log: Callable[[str], None] = print)
         data[TCGDEX_DIR] = download_tcgdex(client, dest / TCGDEX_DIR)
     except Exception as err:  # noms français facultatifs : on garde ceux déjà en cache
         log(f"Noms français de TCGdex indisponibles ({err}) : cache précédent conservé")
+    data[LIMITLESS_FILE] = download_limitless(
+        HttpClient(min_interval=1.0, max_retries=2, log=log), dest, merge_cards(data[BASE_FILE], data[EXTRA_FILE]), log
+    )
     alt = {db_set_code(k): v.get("name") for k, v in (data.get(TCGDEX_DIR) or {}).items()}  # autre nom français (TCGdex)
     data[POKEPEDIA_DIR] = download_pokepedia(HttpClient(min_interval=1.0, log=log), dest / POKEPEDIA_DIR, data["sets.json"], log, alt)
     return data
@@ -129,9 +242,8 @@ def download_tcgdex(client: HttpClient, dest: Path) -> dict[str, dict]:
 
 
 def load(dest: Path) -> dict:
-    data = {name: json.loads((dest / name).read_text(encoding="utf-8")) for name in CARD_FILES}
-    if (dest / FRENCH_FILE).exists():
-        data[FRENCH_FILE] = json.loads((dest / FRENCH_FILE).read_text(encoding="utf-8"))
+    data = {name: json.loads((dest / name).read_text(encoding="utf-8")) for name in CARD_FILES + (FRENCH_FILE, LIMITLESS_FILE)
+            if (dest / name).exists()}
     for folder in (TCGDEX_DIR, POKEPEDIA_DIR):
         if (dest / folder).exists():
             data[folder] = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted((dest / folder).glob("*.json"))}
@@ -224,7 +336,7 @@ def prints_table(cards_json: list[dict], cards_fr: list[dict] | None = None, tcg
     """Une ligne par impression (extension + numéro), avec l'identifiant de la carte et son nom français."""
     rows = [
         {
-            "card_id": card_id_from_image(c["image"]),
+            "card_id": print_card_id(c),
             "set": c["set"],
             "number": int(c["number"]),
             "name": clean_name(c["name"]),

@@ -7,12 +7,12 @@ cache sur disque (``data/raw/limitless/<id>/``) et n'est plus jamais redemandé.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
 from .cards import db_set_code
-from .config import FETCHED_FORMATS, GAME, LIMITLESS_API, SETTLE_HOURS, STANDARD_FORMATS
+from .config import FETCHED_FORMATS, GAME, LIMITLESS_API, MIN_AGE_HOURS, SETTLE_HOURS, STANDARD_FORMATS
 from .http import HttpClient
 
 PAGE_SIZE = 200
@@ -40,13 +40,18 @@ def select_tournaments(
     since: datetime,
     now: datetime,
     formats: set | None = None,
-    settle_hours: int = SETTLE_HOURS,
+    min_age_hours: int = MIN_AGE_HOURS,
 ) -> list[dict]:
     """Tournois des ``formats`` voulus (défaut : standard, CUSTOM et NOEX), commencés depuis ``since``
-    et terminés (au moins ``settle_hours`` h)."""
+    et depuis au moins ``min_age_hours`` h (``fetch_tournaments`` vérifie qu'ils sont finis)."""
     formats = FETCHED_FORMATS if formats is None else formats
-    cutoff = now - timedelta(hours=settle_hours)
+    cutoff = now - timedelta(hours=min_age_hours)
     return [t for t in tournaments if t.get("format") in formats and since <= parse_date(t["date"]) <= cutoff]
+
+
+def is_finished(standings: list[dict], pairings: list[dict]) -> bool:
+    """Tournoi terminé : il a un vainqueur, et chaque match entre deux joueurs a un résultat."""
+    return any(s.get("placing") == 1 for s in standings) and not any(p.get("player2") and p.get("winner") is None for p in pairings)
 
 
 def is_multideck(standings: list[dict], details: dict | None = None) -> bool:
@@ -101,8 +106,12 @@ def fetch_tournaments(
     tournaments: list[dict],
     max_new: int | None = None,
     log: Callable[[str], None] = print,
+    now: datetime | None = None,
 ) -> int:
     """Télécharge classements et appariements des tournois absents du cache ; renvoie le nombre ajouté.
+
+    Un tournoi encore en cours est laissé pour la prochaine fois, sauf s'il a commencé il y a plus de
+    ``SETTLE_HOURS`` h (tournoi abandonné ou jamais clôturé).
 
     Pour les formats non standard, la fiche ``details`` (cartes bannies, Dual Deck) est aussi gardée.
     """
@@ -111,18 +120,24 @@ def fetch_tournaments(
     if max_new is not None:
         todo = todo[:max_new]
     log(f"{len(tournaments)} tournois retenus, {cached} déjà en cache, {len(todo)} à télécharger")
+    settled = (now or datetime.now(timezone.utc)) - timedelta(hours=SETTLE_HOURS)
+    added = 0
     for i, t in enumerate(todo, 1):
         tid = t["id"]
         standings = client.get_json(f"{LIMITLESS_API}/tournaments/{tid}/standings")
         pairings = client.get_json(f"{LIMITLESS_API}/tournaments/{tid}/pairings")
+        if parse_date(t["date"]) > settled and not is_finished(standings, pairings):
+            log(f"[{i}/{len(todo)}] {t['date'][:10]}  encore en cours : {t['name'][:60]}")
+            continue
         cache.save(tid, "standings", standings)
         cache.save(tid, "pairings", pairings)
         if t.get("format") not in STANDARD_FORMATS:
             cache.save(tid, "details", client.get_json(f"{LIMITLESS_API}/tournaments/{tid}/details"))
         cache.save(tid, "meta", t)  # écrit en dernier : sa présence signifie « tournoi complet »
+        added += 1
         fmt = t.get("format") or "standard"
         log(f"[{i}/{len(todo)}] {t['date'][:10]}  {fmt:<8} {t.get('players', '?'):>4} joueurs  {t['name'][:60]}")
-    return len(todo)
+    return added
 
 
 def parse_standings(tournament_id: str, standings: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -145,6 +160,7 @@ def parse_standings(tournament_id: str, standings: list[dict]) -> tuple[list[dic
                 "placing": s.get("placing"),
                 "drop": s.get("drop"),
                 "has_decklist": has_list,
+                "energy": "+".join(e.lower() for e in decklist.get("energy") or []) if has_list else "",
             }
         )
         if not has_list:
@@ -160,6 +176,7 @@ def parse_standings(tournament_id: str, standings: list[dict]) -> tuple[list[dic
                         "number": int(number) if number.isdigit() else None,
                         "count": int(c.get("count", 1)),
                         "name": c.get("name"),
+                        "section": section,
                     }
                 )
     return entries, cards

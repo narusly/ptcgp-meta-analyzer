@@ -25,19 +25,22 @@ TCGDEX_SERIES = "tcgp"
 # API publique de Limitless : https://docs.limitlesstcg.com/developer
 LIMITLESS_API = "https://play.limitlesstcg.com/api"
 GAME = "POCKET"
+LIMITLESS_CARDS = "https://pocket.limitlesstcg.com/cards"  # fiches des cartes toutes neuves
 
 # Format standard : l'API renvoie `null`. CUSTOM (règles maison) et NOEX (sans ex) sont aussi
 # téléchargés : on y cherche les formats à réserve de cartes restreinte (voir formats.py).
 STANDARD_FORMATS = {None, "STANDARD"}
 FETCHED_FORMATS = STANDARD_FORMATS | {"CUSTOM", "NOEX"}
 
-# Un tournoi n'est mis en cache qu'une fois terminé : on attend 48 h après son début.
+# Un tournoi n'est mis en cache qu'une fois terminé (un vainqueur, aucun match en attente). On le regarde
+# à partir de 6 h après son début ; au bout de 48 h, on le prend tel quel.
+MIN_AGE_HOURS = 6
 SETTLE_HOURS = 48
 
 # Les tables ne gardent que les tournois des 120 jours précédant le plus récent.
 KEEP_DAYS = 120
 
-# Tables publiées chaque semaine par la GitHub Action sur la branche « data » ; l'app en ligne les lit
+# Tables publiées chaque jour par la GitHub Action sur la branche « data » ; l'app en ligne les lit
 # de là quand data/processed n'existe pas (Streamlit Community Cloud ne voit que la branche main).
 DATA_URL = "https://raw.githubusercontent.com/narusly/ptcgp-meta-analyzer/data/processed"  # PTCGP_DATA_URL pour la changer
 PROCESSED_FILES = (

@@ -1,4 +1,4 @@
-"""Ligne de commande : ``python -m ptcgp {cards,fetch,build,update,stats,formats,app}``."""
+"""Ligne de commande : ``python -m ptcgp {cards,fetch,build,update,stats,backtest,formats,figures,app}``."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .config import PROCESSED, RAW_CARDS, RAW_TOURNAMENTS
 from .http import HttpClient
 from .limitless import TournamentCache, fetch_tournaments, list_tournaments, select_tournaments
 
-DEFAULT_DAYS = 90
+DEFAULT_DAYS = 120  # le modèle n'utilise rien de plus ancien (model.Params.lookback)
 
 
 def _date(value: str) -> datetime:
@@ -63,28 +63,30 @@ def _stats(args: argparse.Namespace) -> None:
     pool = None
     if args.format != stats.STANDARD and sets is not None:
         pool = stats.rules_pool(data, args.format, sets=sets)
-    res = stats.analyze(
-        data, sets=sets, event_promos=args.event_promos, since=args.since, max_missing=args.tolerance, format_id=args.format, pool=pool
-    )
-    window = res.data
+    res = stats.analyze(data, sets=sets, event_promos=args.event_promos, max_missing=args.tolerance, format_id=args.format, pool=pool)
+    window, model = res.data, res.model
     if args.format == stats.STANDARD:
-        print(f"Format standard (classé) : le filtre ne s'applique qu'à ton deck, les adversaires gardent la vraie méta")
+        print("Format standard (classé) : le filtre ne s'applique qu'à ton deck, les adversaires gardent la vraie méta")
     else:
         label = data.formats.set_index("format_id").loc[args.format, "label"]
         print(f"Format « {label} » : règles pour tout le monde, méta de ses tournois")
-    print(f"Période : {'depuis le ' + res.since if res.since else 'tout l’historique'} ; {len(window.tournaments)} tournois, {len(window.entries)} joueurs")
-    young = stats.young_expansion(data)
-    if args.format == stats.STANDARD and young is not None and res.since and res.since[:10] < young["release_date"][:10]:
-        print(stats.young_expansion_note(data, young, res.since))
-    print(f"Lissage des matchups : κ = {res.model.kappa:.0f} manches fictives ; {len(res.model.decks)} decks suivis (dont « Autres »)")
-    has_skill = "skill_diff" in data.matches and data.matches["skill_diff"].fillna(0).ne(0).any()
-    print("Résultats corrigés du niveau des joueurs" if has_skill else "Pas de niveau des joueurs dans les tables (résultats bruts)")
+    if window.tournaments.empty:
+        print("Aucun tournoi.")
+        return
+    dates = window.tournaments["date"].str[:10]
+    print(f"{len(window.tournaments)} tournois du {dates.min()} au {dates.max()}, {len(window.entries)} joueurs ; un résultat perd la moitié "
+          f"de son poids en {model.params.half_life:.0f} jours, la popularité en {model.params.meta_half_life:.0f}")
+    fresh = stats.new_set(data) if args.format == stats.STANDARD else None
+    if fresh is not None:
+        print(f"Nouvelle extension : {fresh.name} ({fresh.code}), sortie le {fresh.release} ; {fresh.share:.0%} des listes depuis jouent ses cartes")
+    print(f"{len(model.decks) - 1} decks suivis ; frapper la faiblesse adverse vaut {model.type_effect:+.2f} logit "
+          f"(≈ {100 * model.type_effect / 4:+.0f} points)")
     cal = data.calibration
     if cal is not None:
-        print(f"Taux corrigés par le backtest ({cal.info.get('weeks', 0)} semaines) : avance ≈ {cal.slope:.2f} × avance du modèle, "
-              f"écart résiduel {cal.noise * 100:.1f} pt (taux du modèle seul entre parenthèses)")
+        print(f"Taux corrigés par le backtest : avance ≈ {cal.slope:.2f} × avance du modèle, écart résiduel {cal.noise * 100:.1f} pt "
+              "(taux du modèle seul entre parenthèses)")
     else:
-        print("Pas de calibration (lancer « python -m ptcgp backtest ») : taux du modèle, souvent trop optimistes")
+        print("Pas de calibration (lancer « python -m ptcgp backtest ») : taux du modèle, sans correction")
     if args.format == stats.STANDARD and sets is not None:
         tolerance = f" ; jusqu'à {args.tolerance} exemplaire(s) hors réserve toléré(s)" if args.tolerance else ""
         promos = "avec" if args.event_promos else "sans"
@@ -95,105 +97,51 @@ def _stats(args: argparse.Namespace) -> None:
         print("Aucun deck n'a assez de listes jouables avec ces règles.")
         return
     top = res.ranking.head(args.top)
-    model_rate = [f" ({r.model_rate:.1%})" if cal is not None else "" for r in top.itertuples()]
     table = pd.DataFrame(
         {
             "": top["lead"].map({True: "●", False: ""}),
             "Deck": top["name_fr"],
-            "Victoire attendue [90 %]": [f"{r.win_rate:.1%} [{r.low:.1%} ; {r.high:.1%}]{m}" for r, m in zip(top.itertuples(), model_rate)],
+            "Victoire attendue [90 %]": [f"{r.win_rate:.1%} [{r.low:.1%} ; {r.high:.1%}]" + (f" ({r.model_rate:.1%})" if cal is not None else "")
+                                         for r in top.itertuples()],
             "Devant le n° 1": [("–" if i == 0 else f"{x:.0%}") for i, x in enumerate(top["p_ahead"])],
             "P(meilleur)": top["p_best"].map(lambda x: f"{x:.0%}"),
             "Popularité": top["share"].map(lambda x: f"{x:.1%}"),
             "Listes": top["lists"],
-            "Pires matchups": top["worst"],
         }
     )
     print(table.to_string(index=False))
-    lead = res.ranking[res.ranking["lead"]]
-    print(f"● Groupe de tête : {len(lead)} deck(s), le n° 1 et ceux qui ont au moins 1 chance sur 3 de faire mieux que lui "
-          "la semaine prochaine. Entre eux, choisis celui dont tu as les cartes et que tu joues le mieux.")
+    print(f"● Groupe de tête : {int(res.ranking['lead'].sum())} deck(s), le n° 1 et ceux qui ont au moins 1 chance sur 3 de faire mieux que lui.")
 
-    best = res.ranking.iloc[0]
-    choice = res.list_choice(best["deck"])
-    chosen = choice.chosen
-    cards_, same, total = stats.deck_list(window, res.legal, best["deck"], res.allowed, chosen["signature"])
-    kind = "meilleur taux estimé, avance nette sur la plus jouée" if choice.clear else "la plus jouée à l'identique"
-    print(f"\nListe conseillée de {best['name_fr']} : {kind} ({same} joueurs, {chosen['win_rate']:.1%} "
-          f"[{chosen['low']:.1%} ; {chosen['high']:.1%}])")
-    print(stats.list_text(best["name_fr"], cards_))
-    if not choice.same:
-        verdict = "nette" if choice.clear else "incertaine"
-        print(f"Meilleure estimée ({choice.estimated['players']} joueurs) contre la plus jouée ({choice.popular['players']} joueurs) : "
-              f"{choice.gap * 100:+.1f} pt [{choice.low * 100:+.1f} ; {choice.high * 100:+.1f}], avance {verdict}")
-
-    if args.validate:
-        dates = window.tournaments["date"].sort_values().to_numpy()
-        split = dates[int(len(dates) * 0.67)]
-        scores = stats.holdout_scores(window, split)
-        a = scores.attrs
-        print(f"\nValidation : modèles appris avant le {split[:10]}, testés après ({a['test_tournaments']} tournois, {a['test_games']:.0f} manches)")
-        print(scores.to_string(index=False, float_format=lambda x: f"{x:.4f}"))
-        print("Écart de perte logarithmique par manche du modèle retenu [IC 95 % par bootstrap sur les tournois] :")
-        for name, (gap, low, high) in a["gaps"].items():
-            print(f"  contre {name:<22} {gap:+.4f} [{low:+.4f} ; {high:+.4f}]")
-        h = stats.card_holdout(window, split)
-        print(f"Effets des cartes (τ = {h['tau']:.3f} logit par exemplaire), mêmes tournois de test ({h['games']:.0f} manches) :")
-        print(f"  perte logarithmique {h['base']:.4f} sans les cartes, {h['cards']:.4f} avec ; "
-              f"écart {h['gap']:+.4f} [{h['low']:+.4f} ; {h['high']:+.4f}]")
+    first = res.ranking.iloc[0]
+    best = stats.recommended_list(res.lists(first["deck"]))
+    cards_ = res.cards(best["signature"])
+    print(f"\nListe conseillée de {first['name_fr']} : jouée à l'identique par {best['recent']} joueurs ces trois dernières semaines "
+          f"({best['players']} en tout)")
+    print(stats.list_text(first["name_fr"], cards_, stats.energy_types(best["energy"], cards_)))
+    duels = stats.matchup_table(res, first["deck"], min_share=0.015)
+    if len(duels):
+        show = lambda part: ", ".join(f"{r.name_fr} {r.win:.0%}" for r in part.itertuples())
+        print(f"\nBons duels : {show(duels[duels['win'] > 0.5].iloc[::-1].head(4))}\nMauvais duels : {show(duels[duels['win'] < 0.5].head(4))}")
 
 
 def _backtest(args: argparse.Namespace) -> None:
-    """Backtest des semaines passées ; écrit calibration.json (lu par l'app et la commande stats)."""
+    """Backtest des jours passés ; écrit calibration.json (lu par l'app et la commande stats)."""
     import json
     from dataclasses import replace
 
     from . import backtest, stats
 
     data = stats.load(PROCESSED)
-    bt = backtest.run(data, log=print if args.verbose else None)
+    bt = backtest.run(data, first=args.first, last=args.last, log=print if args.verbose else None)
     for line in backtest.report(bt):
         print(line)
     if args.compare:
         print("\n--- Même backtest sans tenir compte du niveau des joueurs (ni pour apprendre, ni pour juger) ---")
-        for line in backtest.report(backtest.run(replace(data, skill=False))):
+        for line in backtest.report(backtest.run(replace(data, skill=False), first=args.first, last=args.last)):
             print(line)
-        print("\n--- Sans le niveau pour apprendre, mais jugé à joueurs égaux ---")
-        print(_mixed(data))
     out = Path(args.out) if args.out else PROCESSED / "calibration.json"
     out.write_text(json.dumps(bt.calibration(), indent=1, ensure_ascii=False), encoding="utf-8")
     print(f"\nCalibration écrite : {out}")
-
-
-def _mixed(data) -> str:
-    """Classement appris sur les résultats bruts, jugé sur les résultats corrigés du niveau (la question
-    du chantier : corriger du niveau choisit-il de meilleurs decks pour un joueur moyen ?)."""
-    from dataclasses import replace
-
-    import numpy as np
-    import pandas as pd
-
-    from . import backtest, stats
-
-    raw = replace(data, skill=False, calibration=None)
-    pool = stats.user_pool(data, None, False)
-    rows = []
-    for cut, era in backtest.cuts(data):
-        c, e = cut.strftime("%Y-%m-%d"), (cut + pd.Timedelta(days=7)).strftime("%Y-%m-%d")
-        window = stats.select(backtest.until(raw, c), since=era.strftime("%Y-%m-%d"))
-        model, _ = stats.fit(window)
-        ranking, _ = stats.evaluate_matchups(model, window, stats.legal_entries(window, pool, 0), draws=500)
-        if ranking.empty:
-            continue
-        test = backtest.realized(data, c, e)
-
-        def rate(decks: list[str]) -> float:
-            rows_ = test.reindex(decks).dropna()
-            rows_ = rows_[rows_["n"] >= backtest.MIN_TEST_GAMES]
-            return rows_["wins"].sum() / rows_["n"].sum() if len(rows_) else np.nan
-
-        rows.append((rate([ranking["deck"].iloc[0]]), rate(list(ranking["deck"])[:5])))
-    a = np.array(rows, dtype=float)
-    return f"N° 1 : {np.nanmean(a[:, 0]):.1%} ; top 5 : {np.nanmean(a[:, 1]):.1%} ({len(a)} semaines)"
 
 
 def _app() -> int:
@@ -223,13 +171,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sets", help="extensions autorisées pour son deck, séparées par des virgules (défaut : toutes)")
     p.add_argument("--event-promos", action="store_true", help="autoriser les promos d'événement (les dresseurs de boutique le sont toujours)")
     p.add_argument("--tolerance", type=int, default=0, help="exemplaires hors réserve tolérés par liste (défaut : 0)")
-    p.add_argument("--since", help="début de la période AAAA-MM-JJ (défaut : sortie de la dernière extension, ou tout l'historique d'un format à extensions fixes)")
     p.add_argument("--top", type=int, default=15, help="nombre de decks affichés")
-    p.add_argument("--validate", action="store_true", help="tester les modèles sur les tournois les plus récents")
-    p = sub.add_parser("backtest", help="le deck conseillé gagnait-il la semaine suivante ? (écrit calibration.json)")
+    p = sub.add_parser("backtest", help="le deck conseillé gagnait-il les tournois du jour ? (écrit calibration.json)")
+    p.add_argument("--first", help="premier jour testé AAAA-MM-JJ (défaut : le plus tôt possible)")
+    p.add_argument("--last", help="dernier jour testé AAAA-MM-JJ (défaut : le dernier)")
     p.add_argument("--compare", action="store_true", help="refaire le backtest sans le niveau des joueurs, pour comparer")
     p.add_argument("--out", help="fichier de calibration (défaut : data/processed/calibration.json)")
-    p.add_argument("--verbose", action="store_true", help="une ligne par semaine")
+    p.add_argument("--verbose", action="store_true", help="une ligne par jour")
     args = parser.parse_args(argv)
 
     if args.command == "stats":
@@ -253,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command in ("cards", "update"):
         source = cards.download(HttpClient(), RAW_CARDS)
-        print(f"Base de cartes téléchargée : {len(source['cards.extra.json'])} impressions")
+        print(f"Base de cartes téléchargée : {len(source[cards.BASE_FILE])} impressions")
     if args.command in ("fetch", "update"):
         _fetch(args.since, args.max_new)
     if args.command in ("build", "update"):

@@ -1,18 +1,16 @@
 name: données
 
-# Chaque mardi : télécharge les nouveaux tournois Limitless, reconstruit les tables (le niveau des
-# joueurs se calcule ici, sur les vrais pseudos du cache), refait le backtest et publie les tables sur la
-# branche « data », que lit l'app en ligne (une seule mise à jour par semaine). Le cache brut (réponses
-# de l'API, avec les pseudos des joueurs) reste dans le cache privé de GitHub Actions : il n'est jamais
-# publié. Le vendredi, une simple lecture de ce cache l'empêche d'expirer (7 jours sans accès).
+# Chaque matin : télécharge les nouvelles cartes et les tournois Limitless terminés, reconstruit les tables
+# (le niveau des joueurs se calcule ici, sur les vrais pseudos du cache), refait le backtest et publie les
+# tables sur la branche « data », que lit l'app en ligne. Le cache brut (réponses de l'API, avec les
+# pseudos des joueurs) reste dans le cache privé de GitHub Actions : il n'est jamais publié.
 # Un push qui change le calcul (src, pyproject, ce fichier) relance aussitôt la mise à jour.
 on:
   push:
     branches: [main]
     paths: ["src/**", "pyproject.toml", ".github/workflows/donnees.yml"]
   schedule:
-    - cron: "17 5 * * 2"   # mardi 05:17 UTC : les tournois du week-end sont terminés depuis 48 h
-    - cron: "17 5 * * 5"   # vendredi 05:17 UTC : lecture du cache seulement, aucune requête à Limitless
+    - cron: "17 5 * * *"   # 05:17 UTC : les tournois de la veille sont terminés
   workflow_dispatch:
 
 permissions:
@@ -23,20 +21,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  garde-le-cache:
-    if: github.event.schedule == '17 5 * * 5'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/cache/restore@v4
-        with:
-          path: data/raw
-          key: raw-lecture
-          restore-keys: raw-
-
   mise-a-jour:
-    if: github.event.schedule != '17 5 * * 5'
     runs-on: ubuntu-latest
-    timeout-minutes: 300   # sans cache, 90 jours de tournois demandent environ 2 h (50 requêtes / 5 min)
+    timeout-minutes: 300   # sans cache, 120 jours de tournois demandent environ 2 h 30 (50 requêtes / 5 min)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,7 +48,7 @@ jobs:
           path: data/raw
           key: raw-${{ github.run_id }}
 
-      - name: Backtest des semaines passées (corrige les taux affichés, voir calibration.json)
+      - name: Backtest des jours passés (corrige les taux affichés, voir calibration.json)
         run: python -m ptcgp backtest
 
       - name: Vérifie que l'analyse tourne sur les nouvelles tables
@@ -69,7 +56,7 @@ jobs:
           python -m ptcgp stats --top 3
           python -m ptcgp formats
 
-      - name: Publie les tables sur la branche data (un seul commit, réécrit chaque semaine)
+      - name: Publie les tables sur la branche data (un seul commit, réécrit chaque jour)
         run: |
           mkdir -p publish && cp -r data/processed publish/processed
           echo "$(date -u +%FT%TZ) ${{ github.run_id }}" > publish/processed/version.txt  # l'app en ligne y voit la nouvelle version

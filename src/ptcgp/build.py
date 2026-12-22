@@ -20,18 +20,40 @@ TOURNAMENT_COLUMNS = [
     "tournament_id", "name", "date", "format", "players", "organizer_id", "decklists", "matches", "records_ok",
     "multideck", "best_of", "banned",
 ]
-ENTRY_COLUMNS = ["tournament_id", "player", "archetype_id", "archetype", "wins", "losses", "ties", "placing", "drop", "has_decklist"]
+ENTRY_COLUMNS = ["tournament_id", "player", "archetype_id", "archetype", "wins", "losses", "ties", "placing", "drop", "has_decklist", "energy"]
 DECK_CARD_COLUMNS = ["tournament_id", "player", "card_id", "set", "number", "count"]
 MATCH_COLUMNS = [
     "tournament_id", "phase", "round", "player1", "player2", "result", "games1", "games2", "skill_diff", "archetype1", "archetype2",
 ]
 
 
-def build_cards(raw_cards: Path, out: Path) -> dict[str, pd.DataFrame]:
+SEEN_DAYS = 45  # decklists récentes où chercher des cartes que la base ne connaît pas encore
+
+
+def cards_seen(cache: TournamentCache, days: int = SEEN_DAYS) -> dict[tuple[str, int], dict]:
+    """Cartes jouées dans les tournois récents : (extension, numéro) → nom, rubrique, première date."""
+    metas = {tid: cache.load(tid, "meta") for tid in cache.ids()}
+    if not metas:
+        return {}
+    start = max(pd.Timestamp(m["date"]) for m in metas.values()) - pd.Timedelta(days=days)
+    seen: dict = {}
+    for tid, meta in sorted(metas.items(), key=lambda x: x[1]["date"]):
+        if pd.Timestamp(meta["date"]) < start:
+            continue
+        for c in parse_standings(tid, cache.load(tid, "standings"))[1]:
+            if c["number"] is not None and c["name"]:
+                seen.setdefault((c["set"], c["number"]), {"name": c["name"], "section": c["section"], "date": meta["date"][:10]})
+    return seen
+
+
+def build_cards(raw_cards: Path, out: Path, seen: dict | None = None) -> dict[str, pd.DataFrame]:
+    """Tables des cartes. ``seen`` : cartes des decklists récentes, pour compléter une base en retard."""
     data = cardsmod.load(raw_cards)
-    sets = cardsmod.sets_table(data["sets.json"])
+    base, sets_json = cardsmod.add_unknown(data[cardsmod.BASE_FILE], data["sets.json"], seen or {})
+    sets = cardsmod.sets_table(sets_json)
     prints = cardsmod.prints_table(
-        data["cards.extra.json"], data.get(cardsmod.FRENCH_FILE), data.get(cardsmod.TCGDEX_DIR), data.get(cardsmod.POKEPEDIA_DIR)
+        cardsmod.merge_cards(base, data[cardsmod.EXTRA_FILE], data.get(cardsmod.LIMITLESS_FILE)),
+        data.get(cardsmod.FRENCH_FILE), data.get(cardsmod.TCGDEX_DIR), data.get(cardsmod.POKEPEDIA_DIR)
     )
     cards = cardsmod.cards_table(prints, sets)
     out.mkdir(parents=True, exist_ok=True)
@@ -144,7 +166,7 @@ def build_tournaments(cache: TournamentCache, prints: pd.DataFrame, out: Path, k
     tournaments = pd.DataFrame(metas, columns=TOURNAMENT_COLUMNS).sort_values("date", ascending=False, ignore_index=True)
     entries_df = pd.DataFrame(entries, columns=ENTRY_COLUMNS).drop_duplicates(["tournament_id", "player"])
 
-    cards_df = pd.DataFrame(deck_cards, columns=["tournament_id", "player", "set", "number", "count", "name"])
+    cards_df = pd.DataFrame(deck_cards, columns=["tournament_id", "player", "set", "number", "count", "name", "section"])
     cards_df["number"] = cards_df["number"].astype("Int64")
     keys = prints[["set", "number", "card_id"]].astype({"number": "Int64"})
     cards_df = cards_df.merge(keys, on=["set", "number"], how="left")
@@ -249,7 +271,7 @@ def summary(tables: dict[str, pd.DataFrame]) -> list[str]:
 
 
 def build_all(raw_cards: Path, cache: TournamentCache, out: Path, log: Callable[[str], None] = print) -> dict[str, pd.DataFrame]:
-    tables = build_cards(raw_cards, out)
+    tables = build_cards(raw_cards, out, cards_seen(cache))
     tables.update(build_tournaments(cache, tables["prints"], out))
     (out / "skill.json").write_text(json.dumps(skill_summary(tables["skill"]), indent=1), encoding="utf-8")
     tables.update(build_formats(tables, out))

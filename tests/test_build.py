@@ -1,6 +1,6 @@
 import pandas as pd
 
-from ptcgp.build import build_tournaments, pseudonyms
+from ptcgp.build import build_tournaments, cards_seen, pseudonyms
 from ptcgp.limitless import TournamentCache
 
 
@@ -35,3 +35,12 @@ def test_published_tables_contain_no_player_names_and_drop_old_tournaments(tmp_p
     for path in (tmp_path / "out").iterdir():
         text = pd.read_csv(path).to_csv()
         assert "alice" not in text and "bob" not in text
+
+
+def test_cards_seen_only_looks_at_recent_decklists(tmp_path):
+    cache = TournamentCache(tmp_path / "raw")
+    assert cards_seen(cache) == {}
+    tournament(cache, "first", "2026-11-10T10:00:00.000Z")
+    tournament(cache, "second", "2026-11-18T10:00:00.000Z")
+    assert cards_seen(cache) == {("B3a", 20): {"name": "Espeon", "section": "pokemon", "date": "2026-11-10"}}
+    assert cards_seen(cache, days=3)[("B3a", 20)]["date"] == "2026-11-18"

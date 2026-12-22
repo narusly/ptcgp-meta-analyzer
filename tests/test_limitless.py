@@ -1,7 +1,15 @@
 from datetime import datetime, timezone
 
 from ptcgp.config import STANDARD_FORMATS
-from ptcgp.limitless import TournamentCache, is_multideck, parse_pairings, parse_standings, records_from_pairings, select_tournaments
+from ptcgp.limitless import (
+    TournamentCache,
+    fetch_tournaments,
+    is_multideck,
+    parse_pairings,
+    parse_standings,
+    records_from_pairings,
+    select_tournaments,
+)
 
 
 def test_records_from_pairings_follows_the_limitless_encoding():
@@ -43,6 +51,7 @@ def test_parse_standings_maps_sets_and_flags_missing_lists():
             "decklist": {
                 "pokemon": [{"count": 2, "set": "B3a", "number": "20", "name": "Espeon"}],
                 "trainer": [{"count": 2, "set": "P-A", "number": "7", "name": "Professor's Research"}],
+                "energy": ["Psychic", "Fire"],
             },
         },
         {"player": "b", "deck": None, "record": {"wins": 0, "losses": 3, "ties": 0}, "decklist": None},
@@ -51,6 +60,30 @@ def test_parse_standings_maps_sets_and_flags_missing_lists():
     assert [e["has_decklist"] for e in entries] == [True, False]
     assert entries[1]["archetype_id"] is None
     assert [(c["set"], c["number"], c["count"]) for c in cards] == [("B3a", 20, 2), ("PROMO-A", 7, 2)]
+    assert [e["energy"] for e in entries] == ["psychic+fire", ""]
+    assert [c["section"] for c in cards] == ["pokemon", "trainer"]
+
+
+class FakeClient:
+    def __init__(self, answers):
+        self.answers = answers
+
+    def get_json(self, url):
+        tid, kind = url.split("/")[-2:]
+        return self.answers[tid][kind]
+
+
+def test_a_tournament_still_running_waits_for_the_next_update(tmp_path):
+    done = {"standings": [{"player": "a", "placing": 1}], "pairings": [{"player1": "a", "player2": "b", "winner": "a"}, {"player1": "a", "winner": "a"}]}
+    running = {"standings": [{"player": "a", "placing": 1}], "pairings": [{"player1": "a", "player2": "b"}]}
+    client = FakeClient({"done": done, "running": running, "abandoned": running})
+    listed = [{"id": "done", "name": "x", "date": "2026-11-21T03:00:00.000Z", "format": None},
+              {"id": "running", "name": "x", "date": "2026-11-21T03:00:00.000Z", "format": None},
+              {"id": "abandoned", "name": "x", "date": "2026-11-18T03:00:00.000Z", "format": None}]
+    cache = TournamentCache(tmp_path)
+    now = datetime(2026, 11, 21, 12, tzinfo=timezone.utc)
+    assert fetch_tournaments(client, cache, listed, log=lambda _: None, now=now) == 2
+    assert cache.ids() == ["abandoned", "done"]
 
 
 def test_select_tournaments_keeps_finished_events_of_the_fetched_formats():
@@ -61,7 +94,7 @@ def test_select_tournaments_keeps_finished_events_of_the_fetched_formats():
         {"id": "custom", "date": "2026-11-10T18:00:00.000Z", "format": "CUSTOM"},
         {"id": "noex", "date": "2026-11-10T18:00:00.000Z", "format": "NOEX"},
         {"id": "other", "date": "2026-11-10T18:00:00.000Z", "format": "TEAM"},
-        {"id": "too-recent", "date": "2026-11-20T18:00:00.000Z", "format": None},
+        {"id": "too-recent", "date": "2026-11-21T09:00:00.000Z", "format": None},
         {"id": "too-old", "date": "2026-10-01T18:00:00.000Z", "format": None},
     ]
     assert [t["id"] for t in select_tournaments(tournaments, since, now)] == ["ok", "custom", "noex"]

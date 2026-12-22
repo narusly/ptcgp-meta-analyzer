@@ -3,11 +3,14 @@ import pytest
 
 from ptcgp.cards import (
     _with_ex,
+    add_unknown,
     card_id_from_image,
     cards_table,
     clean_name,
     db_set_code,
     derive_french,
+    merge_cards,
+    parse_limitless_card,
     plausible_french,
     pokepedia_names,
     prints_table,
@@ -131,3 +134,40 @@ def test_pokepedia_takes_priority_over_tcgdex_and_the_database():
     prints = prints_table(raw, None, tcgdex, pokepedia).set_index(["set", "number"])
     assert prints.loc[("C1", 123), "name_fr"] == "Évoluroc"
     assert prints.loc[("B3a", 20), "name_fr"] == "Mentali"
+
+
+FICHE = """<div class="card-text"><div class="card-text-section"><p class="card-text-title">
+<span class="card-text-name"><a href="/cards/C2/12">Mega Blaziken ex</a></span> - Fire - 210 HP</p>
+<p class="card-text-type">Pokémon - Stage 2 - Evolves from <a href="/cards?q=Combusken">Combusken</a></p></div>
+<div class="card-text-section"><p class="card-text-wrr">Weakness: Water<br>Retreat: 2</p></div></div>"""
+
+
+def test_details_of_new_cards_come_from_other_prints_then_from_limitless():
+    base = CARDS + [
+        card("C2", 12, "Mega Blaziken ex", "cPK_10_030000_00_MEGABURSYAMOex_RR.webp"),
+        card("C2", 90, "Mega Altaria ex", "cPK_20_011840_03_MEGATYLTALISex_SR.webp"),
+    ]
+    base = [{k: v for k, v in c.items() if k not in ("type", "health")} for c in base]  # cards.json n'a pas ces champs
+    extra = [{**CARDS[1], "element": "psychic", "weakness": "metal", "stage": 1}, CARDS[-1]]
+    limitless = {"C2-12": parse_limitless_card(FICHE)}
+    assert limitless["C2-12"] == {"element": "fire", "health": 210, "stage": 2, "weakness": "water", "retreatCost": 2}
+    assert parse_limitless_card(FICHE.replace("- Fire -", "- Fire/Psychic -"))["element"] == "fire/psychic"  # deux types
+    merged = {(c["set"], c["number"]): c for c in merge_cards(base, extra, limitless)}
+    assert len(merged) == len(base)
+    assert merged[("C2", 90)]["element"] == "psychic" and merged[("C2", 90)]["health"] == 190  # autre version de la même carte
+    assert merged[("C2", 12)]["type"] == "pokemon" and merged[("C2", 12)]["weakness"] == "water"  # fiche de Limitless
+    assert merged[("B1", 223)]["type"] == "supporter"
+
+
+def test_cards_seen_in_tournaments_before_the_database_knows_them():
+    seen = {("B1", 102): {"name": "Mega Altaria ex", "section": "pokemon", "date": "2026-12-16"},
+            ("C2", 7): {"name": "Mega Greninja ex", "section": "pokemon", "date": "2026-12-17"},
+            ("C2", 120): {"name": "New Item", "section": "trainer", "date": "2026-12-16"}}
+    base, sets_json = add_unknown(CARDS, SETS, seen)
+    assert [(c["set"], c["number"]) for c in base[len(CARDS):]] == [("C2", 7), ("C2", 120)]  # B1-102 était connue
+    sets = sets_table(sets_json).set_index("set")
+    assert sets.loc["C2", "release_date"] == "2026-12-16" and "C2" not in {s["code"] for s in SETS["C"]}  # SETS inchangé
+    cards = cards_table(prints_table(merge_cards(base, CARDS)), sets.reset_index()).set_index("card_id")
+    assert cards.loc["PK_C2-007", "category"] == "pokemon" and cards.loc["PK_C2-007", "is_ex"]
+    assert cards.loc["TR_C2-120", "category"] == "trainer"
+    assert add_unknown(CARDS, SETS, {}) == (CARDS, SETS)

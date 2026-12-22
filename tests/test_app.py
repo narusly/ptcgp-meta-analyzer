@@ -1,11 +1,13 @@
 """L'interface Streamlit, exécutée sans navigateur sur le jeu de données synthétique."""
 
+import json
 from pathlib import Path
 
 import pytest
 from synthetic import make_data, with_format, write_processed
 
 pytest.importorskip("streamlit")
+import streamlit as st  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 APP = Path(__file__).resolve().parents[1] / "src" / "ptcgp" / "app.py"
@@ -13,12 +15,8 @@ APP = Path(__file__).resolve().parents[1] / "src" / "ptcgp" / "app.py"
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    monkeypatch.setenv("PTCGP_PROCESSED", str(write_processed(with_format(make_data()), tmp_path / "processed")))
-    at = AppTest.from_file(str(APP), default_timeout=120)
-    at.run()
-    at.sidebar.expander[0]  # réglages avancés présents
-    at.sidebar.slider[1].set_value(3).run()  # 3 listes jouables suffisent sur ce petit jeu
-    return at
+    monkeypatch.setenv("PTCGP_PROCESSED", str(write_processed(with_format(make_data(tech=True)), tmp_path / "processed")))
+    return AppTest.from_file(str(APP), default_timeout=120).run()
 
 
 def table(at, column: str, nth: int = 0):
@@ -26,59 +24,81 @@ def table(at, column: str, nth: int = 0):
     return [d.value for d in at.dataframe if column in d.value.columns][nth]
 
 
-def test_ranked_mode_shows_the_recommended_deck_ranking_matchups_and_lists(app):
+def shown(at) -> str:
+    return "\n".join(m.value for m in at.markdown)
+
+
+def test_the_page_opens_on_one_playable_deck(app):
     assert not app.exception
-    assert [s.value for s in app.subheader] == ["Groupe de tête", "Classement", "Détail d'un deck"]
-    ranking = table(app, "Listes jouables")
-    assert set(ranking["Deck"]) == {"Deck A", "Deck B", "Deck C"}
-    assert ranking["Victoire attendue"].between(0, 100).all()
-    top_list = table(app, "Carte")  # liste complète du deck recommandé, en haut de page
-    assert "Recherches Professorales" in set(top_list["Carte"]) and top_list["Nb"].sum() == 4
-    assert any("cartes" in c.value and "×" in c.value for c in app.code)  # liste à copier
-    assert len(table(app, "Adversaire")) == 2  # matchups contre les deux autres decks
-    labels = [t.label for t in app.tabs]
-    assert labels[0] == "Liste conseillée" and labels[1] in ("Meilleure estimée", "La plus jouée") and labels[2] == "Effet des cartes"
+    assert app.title[0].value == "Quel deck jouer en classé ?"
+    best = table(app, "Victoire attendue").iloc[0]["Deck"]
+    assert app.subheader[0].value == best
+    assert [m.label for m in app.metric] == ["Victoire attendue", "Énergie à choisir"]
+    assert app.metric[1].value.split()[-1] in ("Psy", "Feu", "Eau")
+    assert "Pokémon (2" in shown(app) and "**2×** Recherches Professorales :gray[P-A-007]" in shown(app)
+    assert "Énergie : " in app.code[0].value and "×" in app.code[0].value  # liste à copier
+    assert "Il gagne souvent contre" in shown(app) and "Il souffre contre" in shown(app)
+    assert any("Nouvelle extension : Fusion Double (C1)" in i.value for i in app.info)
     assert any("Limitless" in c.value for c in app.caption)  # crédits sur la page
 
 
-def test_lead_group_lets_you_pick_which_deck_list_to_show(app):
-    ranking = table(app, "Listes jouables")
-    lead = ranking[ranking["Tête"] == "●"]
-    assert len(lead) >= 1 and ranking.iloc[0]["Tête"] == "●" and ranking.iloc[0]["Devant le n° 1"] == "–"
-    picker = [s for s in app.selectbox if s.label == "Deck à afficher"]
-    if len(lead) > 1:  # sur ce jeu « pierre-feuille-ciseaux », les trois decks se valent
-        last = picker[0].options[-1]  # libellé affiché, « Deck A » ; la valeur est la clé du deck, « a »
-        picker[0].set_value(last.split()[-1].lower()).run()
-        assert not app.exception
-        assert any(m.value == f"#### {last}" for m in app.markdown)
-    else:
-        assert not picker
+def test_another_deck_can_be_picked_and_the_tabs_follow(app):
+    decks = app.radio(key="deck")
+    assert len(decks.options) == 3 and decks.options[0].startswith("1. ")
+    pick = next(o for o in decks.options if o.endswith("Deck B"))
+    decks.set_value("b").run()
+    assert not app.exception and pick
+    assert app.subheader[0].value == "Deck B" and app.metric[1].value.endswith("Feu")
+    duels = table(app, "Adversaire")
+    assert list(duels["Adversaire"]) == ["Deck A", "Deck C"] and duels["Victoire"].is_monotonic_increasing
+    others = table(app, "Joueurs (total)")
+    assert others.iloc[0, 0] == "+1 Tech Plus, −1 Tech Moins"
 
 
-def test_backtest_note_appears_with_a_calibration(tmp_path, monkeypatch):
+def test_ranking_tab_marks_the_lead_group(app):
+    ranking = table(app, "Victoire attendue")
+    assert set(ranking["Deck"]) == {"Deck A", "Deck B", "Deck C"}
+    assert ranking["Victoire attendue"].between(0, 100).all()
+    assert ranking.iloc[0]["Tête"] == "●" and ranking.iloc[0]["Devant le n° 1"] == "–"
+
+
+def test_reliability_tab_shows_the_backtest(tmp_path, monkeypatch):
     out = write_processed(with_format(make_data()), tmp_path / "processed")
-    (out / "calibration.json").write_text(
-        '{"slope": 0.5, "noise": 0.01, "skill": true, "weeks": 9, "first_cut": "2026-09-07", "last_cut": "2026-11-30", '
-        '"top1_predicted": 0.57, "top1_realized": 0.532, "strategies": {"top1": {"mean": 0.532, "vs_random": 0.028, "se": 0.009, '
-        '"weeks": 8, "beats_random": 7}, "random": {"mean": 0.503, "vs_random": 0.0, "se": 0.0, "weeks": 9, "beats_random": 0}}}',
-        encoding="utf-8",
-    )
     monkeypatch.setenv("PTCGP_PROCESSED", str(out))
     at = AppTest.from_file(str(APP), default_timeout=120).run()
-    at.sidebar.slider[1].set_value(3).run()
+    assert any("Pas encore de backtest" in c.value for c in at.caption)
+    before = table(at, "Victoire attendue")["Victoire attendue"]
+    results = {"top1": {"mean": 0.532, "vs_average": 0.021, "se": 0.004, "games": 900}, "average": {"mean": 0.511, "vs_average": 0.0, "se": None, "games": 9000}}
+    (out / "calibration.json").write_text(json.dumps({"slope": 0.5, "noise": 0.0, "skill": True, "days": 80, "first_day": "2026-09-21",
+                                                      "last_day": "2026-12-20", "games": 56819, "strategies": results}), encoding="utf-8")
+    st.cache_resource.clear()
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception
-    note = table(at, "Si tu avais pris…")
-    assert note.iloc[0]["Taux réel la semaine suivante"] == "53,2 %" and note.iloc[0]["Mieux qu'un deck au hasard"] == "7 semaines sur 8"
-    ranking = table(at, "Listes jouables")
-    assert ranking["Victoire attendue"].between(40, 60).all()  # avance divisée par deux
+    note = at.table[0].value
+    assert note.loc["le n° 1 de l'app", "Manches gagnées"] == "53,2 %" and note.loc["le n° 1 de l'app", "Écart à la moyenne"] == "+2,1 pt (± 0,4)"
+    assert "21/09/2026" in shown(at) and "56 819 manches" in shown(at) and "multipliée par 0,50" in shown(at)
+    assert table(at, "Victoire attendue")["Victoire attendue"].tolist() == pytest.approx((50 + (before - 50) / 2).tolist())
+
+
+def test_old_published_tables_still_work(tmp_path, monkeypatch):
+    """Juste après un changement de code, l'app lit encore les tables de la version précédente."""
+    data = with_format(make_data())
+    data.entries = data.entries.drop(columns="energy")
+    out = write_processed(data, tmp_path / "processed")
+    (out / "calibration.json").write_text('{"slope": 0.48, "noise": 0.02, "weeks": 9, "strategies": {"random": {"mean": 0.5}}}', encoding="utf-8")
+    monkeypatch.setenv("PTCGP_PROCESSED", str(out))
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception and len(at.metric) == 2
 
 
 def test_ranked_mode_with_a_single_set_filters_your_deck_only(app):
     app.sidebar.toggle[0].set_value(False).run()
     app.sidebar.multiselect[0].set_value(["C1"]).run()
     assert not app.exception
-    decks = set(table(app, "Listes jouables")["Deck"])
+    decks = set(table(app, "Victoire attendue")["Deck"])
     assert "Deck A" not in decks and "Deck B" in decks  # Alpha n'existe qu'en B1
+    app.sidebar.multiselect[0].set_value([]).run()
+    assert not app.exception and any("Aucun deck" in w.value for w in app.warning)
 
 
 def test_rules_mode_uses_the_format_and_its_permitted_cards(app):
@@ -90,8 +110,7 @@ def test_rules_mode_uses_the_format_and_its_permitted_cards(app):
     assert cards.value == ["PK_4"]  # la promo d'événement jouée dans ce format
     cards.set_value([]).run()  # retirer la carte : seules les listes C sans elle comptent
     assert not app.exception
-    ranking = table(app, "Listes jouables").set_index("Deck")
-    assert ranking.loc["Deck C", "Listes jouables"] == 9
+    assert table(app, "Victoire attendue").set_index("Deck").loc["Deck C", "Listes"] == 9
 
 
 def test_online_app_downloads_the_published_tables(tmp_path, monkeypatch):
@@ -100,7 +119,7 @@ def test_online_app_downloads_the_published_tables(tmp_path, monkeypatch):
     monkeypatch.setenv("PTCGP_DATA_URL", published.as_uri())
     at = AppTest.from_file(str(APP), default_timeout=120).run()
     assert not at.exception and not at.error
-    assert any("mise à jour chaque semaine" in c.value for c in at.caption)
+    assert any("mise à jour chaque jour" in c.value for c in at.caption)
 
 
 def test_online_app_reloads_only_when_the_published_version_changes(tmp_path, monkeypatch):

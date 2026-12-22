@@ -15,9 +15,11 @@ from ptcgp import stats
 BEATS = {("A", "B"), ("B", "C"), ("C", "A")}
 
 
-def make_data(players_per_deck: int = 12, seed: int = 1, tech_boost: float = 0.0) -> stats.Data:
-    """``tech_boost`` > 0 : la moitié des joueurs du deck B jouent la carte « Tech Plus » au lieu de
-    « Tech Moins », et gagnent ``tech_boost`` de plus contre tout adversaire."""
+ENERGY = {"A": "psychic", "B": "", "C": "water+fire"}
+
+
+def make_data(players_per_deck: int = 12, seed: int = 1, tech: bool = False) -> stats.Data:
+    """``tech`` : un joueur du deck B sur trois joue « Tech Plus », les autres « Tech Moins »."""
     rng = np.random.default_rng(seed)
     sets = pd.DataFrame(
         {
@@ -36,6 +38,7 @@ def make_data(players_per_deck: int = 12, seed: int = 1, tech_boost: float = 0.0
             "name_fr": ["Alpha-fr", "Bêta", "Gamma-fr", "Delta-fr", "Recherches Professorales", "Tech Plus", "Tech Moins"],
             "category": ["pokemon", "pokemon", "pokemon", "pokemon", "supporter", "item", "item"],
             "sets": ["B1", "C1", "B1|C1", "PROMO-B", "PROMO-A", "C1", "C1"],
+            "element": ["psychic", "fire", "water", "grass", None, None, None],
             "is_ex": [False, False, False, False, False, False, False],
         }
     )
@@ -54,7 +57,7 @@ def make_data(players_per_deck: int = 12, seed: int = 1, tech_boost: float = 0.0
             player = f"{deck}{k}"
             entries.append(
                 {"tournament_id": "t1", "player": player, "archetype_id": deck.lower(), "archetype": f"Deck {deck}",
-                 "wins": 0, "losses": 0, "ties": 0, "placing": None, "drop": None, "has_decklist": True,
+                 "wins": 0, "losses": 0, "ties": 0, "placing": None, "drop": None, "has_decklist": True, "energy": ENERGY[deck],
                  "deck": deck, "deck_name": f"Deck {deck}", "deck_name_fr": f"Deck {deck} (fr)"}
             )
             if deck == "A" and k == 0:  # 1 version normale + 1 version alternative
@@ -64,10 +67,9 @@ def make_data(players_per_deck: int = 12, seed: int = 1, tech_boost: float = 0.0
             if deck == "C" and k < 3:  # quelques listes jouent une promo d'événement
                 deck_cards.append({"tournament_id": "t1", "player": player, "card_id": "PK_4", "set": "PROMO-B", "number": 4, "count": 1})
             deck_cards.append({"tournament_id": "t1", "player": player, "card_id": "TR_7", "set": "PROMO-A", "number": 7, "count": 2})
-            if tech_boost and deck == "B":
-                tech = "TR_8" if k % 2 == 0 else "TR_9"
-                deck_cards.append({"tournament_id": "t1", "player": player, "card_id": tech, "set": "C1", "number": 80, "count": 1})
-    plus = {f"B{k}" for k in range(0, players_per_deck, 2)} if tech_boost else set()
+            if tech and deck == "B":
+                choice = "TR_8" if k % 3 == 0 else "TR_9"
+                deck_cards.append({"tournament_id": "t1", "player": player, "card_id": choice, "set": "C1", "number": 80, "count": 1})
     matches = []
     players = [(e["player"], e["deck"]) for e in entries]
     for i, (p1, d1) in enumerate(players):
@@ -75,7 +77,6 @@ def make_data(players_per_deck: int = 12, seed: int = 1, tech_boost: float = 0.0
             if d1 == d2:
                 continue
             p_win = 0.75 if (d1, d2) in BEATS else 0.25
-            p_win += tech_boost * ((p1 in plus) - (p2 in plus))
             result = 1 if rng.random() < p_win else 2
             matches.append({"tournament_id": "t1", "phase": 1, "round": 1, "player1": p1, "player2": p2,
                             "result": result, "games1": int(result == 1), "games2": int(result == 2)})

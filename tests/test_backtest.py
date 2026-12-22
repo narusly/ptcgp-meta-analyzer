@@ -2,12 +2,13 @@
 
 import numpy as np
 import pandas as pd
+import pytest
 from synthetic import make_data
 
 from ptcgp import backtest, stats
 
 
-def weekly(weeks: int = 6, seed: int = 0) -> stats.Data:
+def weekly(weeks: int = 8, seed: int = 0) -> stats.Data:
     """Un tournoi par lundi depuis le 2 novembre 2026 (après la sortie de C1) : A bat B et C à 65 %,
     B et C se valent. 12 joueurs par deck et par tournoi, tous contre tous."""
     base = make_data()
@@ -36,46 +37,51 @@ def weekly(weeks: int = 6, seed: int = 0) -> stats.Data:
                       pd.DataFrame(deck_cards), pd.DataFrame(matches))
 
 
-def test_cuts_are_mondays_with_a_full_week_after():
-    cuts = backtest.cuts(weekly())
-    assert [c.strftime("%Y-%m-%d") for c, _ in cuts] == ["2026-11-09", "2026-11-16", "2026-11-23", "2026-11-30"]
-    assert all(c.weekday() == 0 for c, _ in cuts)
-
-
-def test_backtest_picks_the_strong_deck_and_beats_chance():
-    bt = backtest.run(weekly(), draws=300, min_lists=5)
-    assert len(bt.weeks) == 4
-    assert (bt.weeks["top1_deck"] == "A").all()
+def test_backtest_judges_each_day_with_the_past_only_and_picks_the_strong_deck():
+    data = weekly()
+    bt = backtest.run(data)
+    assert list(bt.days["date"]) == ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21"]  # 28 jours d'apprentissage
+    assert (bt.days["top1_deck"] == "A").all()
+    assert bt.days["games"].eq(432).all() and bt.days["average_n"].eq(864).all()  # chaque manche compte pour ses deux decks
     s = bt.summary.set_index("strategy")
-    assert s.loc["top1", "mean"] > s.loc["random", "mean"]
+    assert s.loc["top1", "mean"] == pytest.approx(0.65, abs=0.04) and s.loc["average", "mean"] == pytest.approx(0.5)
+    assert s.loc["top1", "vs_average"] > 3 * s.loc["top1", "se"]
+    assert bt.gain > 0
     cal = bt.calibration()
-    assert cal["weeks"] == 4 and set(cal["strategies"]) == {"top1", "top5", "popular", "random"}
+    assert cal["days"] == 4 and set(cal["strategies"]) == set(backtest.STRATEGIES)
     assert (cal["slope"], cal["noise"]) == (1.0, 0.0)  # trop peu de couples semaine × deck : pas de correction
     assert any("Backtest" in line for line in backtest.report(bt))
+    # Changer le résultat d'un jour ne change pas le classement de ce jour-là
+    last = data.matches["tournament_id"] == "w7"
+    data.matches.loc[last, "result"] = 3 - data.matches.loc[last, "result"]
+    data.matches.loc[last, ["games1", "games2"]] = data.matches.loc[last, ["games2", "games1"]].to_numpy()
+    again = backtest.run(data, first="2026-12-21")
+    assert len(again.days) == 1 and again.days["top1_rate"][0] == pytest.approx(bt.days["top1_rate"].iloc[-1])
+    assert again.summary.set_index("strategy").loc["top1", "mean"] < 0.4
 
 
-def test_calibration_fit_recovers_the_slope():
+def test_backtest_without_enough_history_says_so():
+    bt = backtest.run(weekly(3))
+    assert bt.days.empty and bt.calibration()["days"] == 0 and "Pas assez" in backtest.report(bt)[0]
+
+
+def test_calibration_fit_recovers_the_slope_and_the_drift():
     rng = np.random.default_rng(1)
-    x = rng.uniform(0.44, 0.58, 400)
-    n = np.full(400, 2000.0)
-    truth = 0.5 + 0.5 * (x - 0.5) + rng.normal(0, 0.01, 400)  # dérive de 1 pt d'une semaine à l'autre
-    pairs = pd.DataFrame({"win_rate": x, "wins": rng.binomial(2000, truth), "n": n, "var": 0.0})
+    weeks, decks = 40, 25
+    x = np.repeat(rng.uniform(0.44, 0.58, (weeks, decks)).ravel(), 2)  # deux jours par semaine et par deck
+    truth = 0.5 + 0.5 * (x - 0.5) + np.repeat(rng.normal(0, 0.015, weeks * decks), 2)  # dérive de 1,5 pt d'une semaine à l'autre
+    n = rng.integers(1, 1500, len(x))
+    pairs = pd.DataFrame({"week": np.repeat(np.repeat(np.arange(weeks), decks), 2), "deck": np.repeat(np.tile(np.arange(decks), weeks), 2),
+                          "rate": x, "wins": rng.binomial(n, truth), "n": n, "var": 0.0})
     slope, noise = backtest.fit_calibration(pairs)
-    assert abs(slope - 0.5) < 0.05
-    assert 0.005 < noise < 0.015
+    assert abs(slope - 0.5) < 0.06
+    assert 0.011 < noise < 0.019
 
 
-def test_calibrate_shrinks_rates_keeps_the_order_and_finds_the_lead_group():
-    data = make_data()
-    model, _ = stats.fit(data)
-    ranking, matchups = stats.evaluate_matchups(model, data, stats.legal_entries(data, None), min_lists=3, draws=2000)
-    cal = stats.Calibration(slope=0.5, noise=0.01)
-    out, m = stats.calibrate(ranking, matchups, cal)
-    assert list(out["deck"]) == list(ranking["deck"])
-    assert np.allclose(out["win_rate"] - 0.5, 0.5 * (ranking["win_rate"] - 0.5))
-    assert np.allclose(out["model_rate"], ranking["win_rate"])
-    assert abs(out["p_best"].sum() - 1) < 1e-9 and out.loc[0, "lead"]
-    assert (out["high"] - out["low"]).min() > 0
-    assert m.expected_draws.shape == matchups.expected_draws.shape
-    raw, _ = stats.calibrate(ranking, matchups, None)
-    assert np.allclose(raw["win_rate"], ranking["win_rate"])  # sans calibration, taux du modèle
+def test_deep_runs_do_not_bias_the_score():
+    """Dans un tournoi à élimination, un deck qui gagne joue plus. Sur 50/50, la mesure doit rester à 50 %."""
+    rng = np.random.default_rng(0)
+    runs = rng.geometric(0.5, 40_000)  # manches jouées jusqu'à la première défaite
+    wins = runs - 1
+    assert wins.sum() / runs.sum() == pytest.approx(0.5, abs=0.01)  # somme des victoires / somme des manches
+    assert (wins / runs)[runs >= 3].mean() > 0.6  # le seuil « assez de manches » aurait gonflé le résultat

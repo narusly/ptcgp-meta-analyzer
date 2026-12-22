@@ -47,7 +47,7 @@ def ranking_panel(ax, ranking: pd.DataFrame, title: str, subtitle: str, top: int
     ax.axvline(50, color=MUTED, linewidth=0.8, linestyle=(0, (3, 3)), zorder=1)
     ax.set_yticks(list(y), [f"{n}  " for n in r["name_fr"]])
     ax.xaxis.set_major_locator(mpl.ticker.MaxNLocator(integer=True))
-    ax.set_xlabel("Victoire attendue par manche la semaine suivante (%)")
+    ax.set_xlabel("Victoire attendue par manche (%)")
     ax.set_title(title, pad=22)
     ax.text(0, 1.02, subtitle, transform=ax.transAxes, color=INK_2, fontsize=9)
     best = r.iloc[-1]
@@ -68,7 +68,7 @@ def ranking_figure(data: stats.Data, path: Path, fmt: str = "C1", top: int = 8) 
     players = int(special.data.tournaments["players"].sum())
     corrected = " · corrigé par le backtest" if data.calibration is not None else ""
     ranking_panel(left, standard.ranking, "Classé : méta des tournois standard",
-                  f"{n_std} tournois depuis la dernière extension · joueur moyen · intervalle à 90 %{corrected}", top)
+                  f"{n_std} tournois, les récents comptent le plus · joueurs de même niveau · intervalle à 90 %{corrected}", top)
     ranking_panel(right, special.ranking, f"Règles pour tout le monde : {label}",
                   f"{n_fmt} tournoi{'s' if n_fmt > 1 else ''}, {players} joueurs · une tout autre méta", top)
     path.parent.mkdir(parents=True, exist_ok=True)
