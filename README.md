@@ -60,7 +60,8 @@ tables (niveau des joueurs compris), refait le backtest, vérifie que l'analyse 
 tables sur la branche [`data`](https://github.com/narusly/ptcgp-meta-analyzer/tree/data), réécrite en un
 seul commit : la branche `main` ne contient que le code. Un push qui change le calcul relance aussitôt la
 même mise à jour. L'app en ligne relit toutes les 10 minutes `version.txt`, réécrit à chaque publication,
-et ne recharge les tables que s'il a changé, sans redémarrage. Comme Streamlit Community Cloud endort une
+et ne recharge les tables que s'il a changé, sans redémarrage. Son point d'entrée
+(`streamlit_app.py`) fait de même avec le code : un push prend effet à la visite suivante. Comme Streamlit Community Cloud endort une
 app restée 12 h sans visite, une seconde Action (`reveil.yml`) l'ouvre toutes les 3 h dans un navigateur
 sans écran (`scripts/reveil.py`, Playwright) et clique sur le bouton de réveil si besoin. Le cache brut
 reste dans le cache privé de GitHub Actions ; s'il expirait, l'Action retéléchargerait 120 jours de
