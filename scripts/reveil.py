@@ -1,5 +1,5 @@
 """Réveille l'app en ligne si Streamlit Community Cloud l'a endormie (page « Zzzz » après 12 h sans
-visite), puis attend que le classement s'affiche : une visite d'un vrai navigateur compte comme du
+visite), puis attend que le deck conseillé s'affiche : une visite d'un vrai navigateur compte comme du
 trafic. Lancé toutes les 3 h par .github/workflows/reveil.yml.
 
     pip install playwright && python -m playwright install chromium
@@ -20,7 +20,8 @@ from playwright.sync_api import sync_playwright
 
 URL = "https://ptcgp-meta-analyzer.streamlit.app"
 WAKE = "Yes, get this app back up!"  # bouton de la page de veille
-READY = "Victoire attendue"  # chiffre affiché une fois le classement calculé
+READY = "Victoire attendue"  # chiffre affiché en haut de page une fois le classement calculé
+WAIT_MS = 8 * 60_000  # réveil (1 à 2 min), téléchargement des tables, calcul
 APP_FRAME = "iframe[src*='/~/+/']"  # l'app tourne dans ce cadre (un autre sert à la page d'état de Streamlit)
 SLEEPING = 12  # statut de /api/v2/app/status quand l'app dort
 
@@ -47,13 +48,15 @@ def main(url: str = URL) -> int:
         else:
             print("L'app dormait : réveil demandé")
             wake.click()
-        try:  # réveil (1 à 2 min), téléchargement des tables puis calcul du classement
-            page.frame_locator(APP_FRAME).get_by_text(READY, exact=True).first.wait_for(timeout=900_000)
+        try:
+            # Le chiffre lui-même (stMetric), pas le premier texte « Victoire attendue » venu : les tableaux de
+            # Streamlit contiennent une copie invisible de leurs en-têtes, que l'on attendrait en vain.
+            page.frame_locator(APP_FRAME).get_by_test_id("stMetric").filter(has_text=READY).first.wait_for(timeout=WAIT_MS)
         except Timeout:
             page.screenshot(path="reveil.png", full_page=True)
-            print("Le classement ne s'est pas affiché en 15 minutes (capture : reveil.png)")
+            print(f"Le deck conseillé ne s'est pas affiché en {WAIT_MS // 60_000} minutes (capture : reveil.png)")
             return 1
-        print("Classement affiché")
+        print("Deck conseillé affiché")
         page.wait_for_timeout(10_000)  # reste un peu connecté, comme un vrai visiteur
         browser.close()
     print(f"Statut après : {status(url)}")
