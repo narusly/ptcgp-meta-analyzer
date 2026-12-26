@@ -1,0 +1,43 @@
+{
+ "slope": 0.901,
+ "noise": 0.0,
+ "skill": true,
+ "days": 83,
+ "first_day": "2026-09-24",
+ "last_day": "2026-12-25",
+ "games": 61111,
+ "gain": 0.0129,
+ "top1_predicted": 0.5453,
+ "strategies": {
+  "top1": {
+   "mean": 0.5271,
+   "vs_average": 0.0165,
+   "se": 0.0024,
+   "games": 6867
+  },
+  "top3": {
+   "mean": 0.5297,
+   "vs_average": 0.019,
+   "se": 0.0039,
+   "games": 18836
+  },
+  "top5": {
+   "mean": 0.5311,
+   "vs_average": 0.0205,
+   "se": 0.0039,
+   "games": 29201
+  },
+  "popular": {
+   "mean": 0.5196,
+   "vs_average": 0.009,
+   "se": 0.006,
+   "games": 9258
+  },
+  "average": {
+   "mean": 0.5106,
+   "vs_average": 0.0,
+   "se": null,
+   "games": 101637
+  }
+ }
+}
