@@ -113,6 +113,25 @@ def with_format(data: stats.Data) -> stats.Data:
     )
 
 
+def with_event(data: stats.Data) -> stats.Data:
+    """Un événement C1 + C2 : « t1 » (standard) se joue après la sortie de C2, « t2 » en C1 seule, sans le
+    deck A, dont le Pokémon n'existe qu'en B1. Une promo permise (PK_4) s'ajoute aux extensions."""
+    data = with_format(data)
+    key = {"a": "alpha-b1", "b": "beta-c1", "c": "gamma-c1"}
+    entries = data.entries.assign(archetype_id=data.entries["archetype_id"].map(key))
+    entries["deck"] = entries["archetype_id"].str.replace("-", "@")
+    gone = lambda df, col: df[~((df["tournament_id"] == "t2") & df[col].str.startswith("A"))]
+    matches = gone(gone(data.matches, "player1"), "player2")
+    new_sets = pd.DataFrame({"set": ["C2", "PROMO-C"], "series": ["C", "C"], "name": ["Silver Ocean", "Promo C"], "name_fr": ["Océans d'Argent", "Promo-C"],
+                             "release_date": ["2026-12-16", "2026-10-29"], "count": [1, 1]})
+    new_prints = pd.DataFrame({"card_id": ["PK_4", "PK_1"], "set": ["PROMO-C", "PROMO-C"], "number": [2, 12], "rarity": ["C", "C"]})
+    tournaments = data.tournaments.assign(date=["2026-12-20T10:00:00.000Z", "2026-11-14T10:00:00.000Z"], players=[36, 24])
+    return stats.Data(
+        pd.concat([data.sets, new_sets], ignore_index=True), pd.concat([data.prints, new_prints], ignore_index=True), data.cards, tournaments,
+        gone(entries, "player"), gone(data.deck_cards, "player"), matches, data.formats, data.format_cards,
+    )
+
+
 def write_processed(data: stats.Data, out: Path) -> Path:
     """Écrit les tables comme ``python -m ptcgp build`` (pour tester l'interface)."""
     out.mkdir(parents=True, exist_ok=True)

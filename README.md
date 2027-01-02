@@ -303,6 +303,27 @@ Cas écartés à raison : « 1 Ex Challenge » (peu d'ex, mais aucune extension 
 Mayhem » (22 listes sur 23 jouent des dresseurs de la série A : seule la série des Pokémon est
 restreinte), « Tiny Titans » (Pokémon de base à 100 PV maximum).
 
+### Événement en cours
+
+Un événement du jeu (« Combats restreints C1 & Légende des Océans d'Argent », du 1er au 15 janvier 2027) peut
+commencer avant le premier tournoi joué avec ses règles. Sa réserve de cartes, annoncée par le jeu, est
+écrite dans `events.py`, et l'app propose l'événement tant qu'il dure :
+
+- **Duels** : les tournois spéciaux dont la réserve tient dans celle de l'événement (ici « Fusion Double
+  seule », 303 joueurs) comptent en plein ; les tournois standard joués depuis la sortie de C1 s'y ajoutent.
+- **Adversaires** : une estimation, pour moitié ces tournois spéciaux, pour moitié les decks joués en standard
+  depuis la sortie de C2 dont les Pokémon principaux sont permis. Elle ne pèse que 50 joueurs, ce qui élargit
+  les intervalles.
+- **Deck conseillé** : au moins 8 listes sans carte interdite. Dès que des tournois aux mêmes règles réunissent
+  50 joueurs, eux seuls donnent la popularité des decks.
+
+Le standard aide-t-il à prévoir un format restreint ? Sur 12 tournois spéciaux d'au moins 60 joueurs (5 664
+matchs), il prédit les duels un peu mieux que 50/50 (+22 ± 10 de log-vraisemblance), loin derrière les autres
+matchs du même tournoi (+88, en validation croisée). Le classement d'un événement sans tournoi reste donc
+fragile. Au 2 janvier, Méga-Mewtwo X-ex Mew-ex est en tête avec 51,9 % [48,4 ; 55,6], et reste entre 51 et 54 %
+quand on double la part d'un des decks courants (avant la correction du backtest) ; Pikachu-ex Pohmarmotte
+passe de 47 à 56 % selon que les adversaires viennent du tournoi C1 ou du standard.
+
 ## Noms français
 
 Toutes les cartes ont leur nom français officiel, avec la version à chercher en jeu. La source principale
@@ -324,7 +345,8 @@ impressions que Poképédia et TCGdex nomment tous deux, une seule diffère (Deb
 - **Plus bas, dans des onglets** : le classement complet avec ses intervalles, tous les duels du deck
   affiché, ses autres listes (cartes qui changent), la fiabilité mesurée par le backtest, et les tournois
   utilisés.
-- **Panneau de gauche** (replié) : mode classé ou format spécial, extensions de ton deck, promos
+- **Pendant un événement à cartes restreintes** : un bouton mène au deck à y jouer, avec les cartes permises.
+- **Panneau de gauche** (replié) : mode classé, événement ou format spécial, extensions de ton deck, promos
   d'événement, cartes manquantes acceptées.
 
 ## Limites
@@ -334,6 +356,8 @@ impressions que Poképédia et TCGdex nomment tous deux, une seule diffère (Deb
   faire baisser.
 - Un format spécial repose souvent sur un ou deux tournois : ses intervalles sont larges, et un format
   tout neuf n'a aucune donnée.
+- Un nouvel événement doit être ajouté à la main dans `events.py` : le jeu ne publie pas ses règles sous une
+  forme lisible par un programme.
 - Les règles qui ne portent pas sur les extensions (types, Pokémon seulement, PV) ne sont pas détectées.
 - Les tournois Dual Deck sont écartés, alors que leurs appariements disent quel deck a joué chaque manche
   (55 tournois dans les tables actuelles) : une piste pour plus tard.

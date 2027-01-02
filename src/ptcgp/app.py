@@ -3,13 +3,15 @@
 En haut de page, la réponse : le deck conseillé, ses 20 cartes en français, son énergie, et contre
 quels decks il gagne ou perd. Les statistiques sont plus bas, dans des onglets.
 
-Deux modes (panneau de gauche) :
+Trois modes (panneau de gauche) :
 
 - **Classé** : la vraie méta des tournois standard ; les extensions et promos cochées ne s'appliquent
   qu'à ton deck.
 - **Règles pour tout le monde** : un format détecté dans les tournois CUSTOM et NOEX (Fusion Double
   seule, A1 à A3b…), dont les tournois donnent la méta. Retirer des extensions ou des cartes ne touche
   que ton deck.
+- **Événement en cours** : proposé seulement pendant un événement à cartes restreintes connu de
+  events.py ; un bouton en haut de page y mène.
 """
 
 from __future__ import annotations
@@ -18,21 +20,21 @@ import hashlib
 import math
 import os
 import tempfile
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
-from ptcgp import stats
+from ptcgp import events, stats
 from ptcgp.config import DATA_URL, OPTIONAL_FILES, PROCESSED, PROCESSED_FILES, VERSION_FILE
 from ptcgp.formats import STANDARD, main_sets
 from ptcgp.http import HttpClient
 
 SERIES = {"light": "#2a78d6", "dark": "#3987e5"}
 MUTED = {"light": "#8c8b86", "dark": "#7d7c76"}
-CLASSE, REGLES = "Classé", "Règles pour tout le monde"
+CLASSE, EVENEMENT, REGLES = "Classé", "Événement en cours", "Règles pour tout le monde"
 ENERGY_ICON = {"Plante": "🌿", "Feu": "🔥", "Eau": "💧", "Électrique": "⚡", "Psy": "🔮", "Combat": "👊", "Obscurité": "🌑", "Métal": "⚙️"}
 CHOICES = 3  # decks proposés en haut de page
 COMMON = 0.015  # « contre les decks que tu croiseras souvent » : au moins 1,5 % des joueurs
@@ -46,6 +48,12 @@ CREDITS = (
 
 
 # --------------------------------------------------------------------------- calculs mis en cache
+
+
+def today() -> datetime | None:
+    """Maintenant, ou la date imposée par PTCGP_NOW (tests)."""
+    fixed = os.environ.get("PTCGP_NOW")
+    return datetime.fromisoformat(fixed) if fixed else None
 
 
 def data_path() -> str:
@@ -117,6 +125,9 @@ def run(
     tolerance: int,
 ) -> stats.Analysis:
     data = load_data(path)
+    event = next((e for e in events.EVENTS if e.event_id == format_id), None)
+    if event is not None:
+        return events.analyze_event(data, event, removed=set(removed), max_missing=tolerance)
     pool = None
     if format_id != STANDARD:
         pool = stats.rules_pool(data, format_id, sets=set(sets) if sets is not None else None, removed=set(removed))
@@ -194,13 +205,29 @@ def theme_background(mode: str) -> str:
 # --------------------------------------------------------------------------- réglages
 
 
-def sidebar(data: stats.Data) -> dict:
+def removable_cards(data: stats.Data, card_ids: list[str], key: str, help: str) -> tuple[str, ...]:
+    """Liste des cartes permises en plus des extensions ; renvoie celles que le joueur décoche."""
+    names, sets_of = card_names(data), dict(zip(data.cards["card_id"], data.cards["sets"]))
+    kept = st.sidebar.multiselect(
+        "Cartes permises en plus", card_ids, default=card_ids, key=key, help=help,
+        format_func=lambda c: f"{names.get(c, c)} ({sets_of.get(c, '').replace('PROMO-', 'P-').replace('|', ', ')})",
+    )
+    return tuple(sorted(set(card_ids) - set(kept)))
+
+
+def sidebar(data: stats.Data, event: events.Event | None = None) -> dict:
     """Panneau de gauche (replié au départ) ; renvoie les paramètres du calcul."""
     st.sidebar.header("Réglages")
+    modes = {CLASSE: "Toutes les extensions, vraie méta", REGLES: "Formats de tournoi : mêmes règles pour tous"}
+    if event is not None:
+        modes = {CLASSE: modes[CLASSE], EVENEMENT: event.label, REGLES: modes[REGLES]}
+    if st.session_state.get("mode") not in modes:  # premier affichage, ou événement qui vient de finir
+        st.session_state["mode"] = CLASSE
     mode = st.sidebar.radio(
         "Mode",
-        [CLASSE, REGLES],
-        captions=["Toutes les extensions, vraie méta", "Événements : mêmes règles pour tous"],
+        list(modes),
+        captions=list(modes.values()),
+        key="mode",
         disabled=data.formats.empty,
         help=None if not data.formats.empty else "Aucun format spécial détecté dans les données.",
     )
@@ -222,6 +249,10 @@ def sidebar(data: stats.Data) -> dict:
             help="Les dresseurs de boutique (Poké Ball, Recherches Professorales, Vitesse +…) sont toujours permis. "
             "Coche si tu as les promos gagnées lors d'événements passés.",
         )
+    elif mode == EVENEMENT:
+        params.update(format_id=event.event_id, sets=None)
+        params["removed"] = removable_cards(data, events.extra_cards(event, data.prints), f"cards_{event.event_id}",
+                                            "Promos permises dans l'événement. Retire celles que tu n'as pas.")
     else:
         info = data.formats.set_index("format_id")
         plural = lambda n, word: f"{n} {word}{'s' if n > 1 else ''}"
@@ -240,16 +271,8 @@ def sidebar(data: stats.Data) -> dict:
         params["sets"] = tuple(chosen) if set(chosen) != set(fmt_sets) else None
         extra = data.format_cards[data.format_cards["format_id"] == fid]
         if len(extra):
-            names, sets_of = card_names(data), dict(zip(data.cards["card_id"], data.cards["sets"]))
-            kept = st.sidebar.multiselect(
-                "Cartes permises en plus",
-                list(extra["card_id"]),
-                default=list(extra["card_id"]),
-                format_func=lambda c: f"{names.get(c, c)} ({sets_of.get(c, '').replace('PROMO-', 'P-').replace('|', ', ')})",
-                key=f"cards_{fid}",
-                help="Cartes jouées dans ces tournois hors des extensions du format. Retire celles que tu n'as pas.",
-            )
-            params["removed"] = tuple(sorted(set(extra["card_id"]) - set(kept)))
+            params["removed"] = removable_cards(data, list(extra["card_id"]), f"cards_{fid}",
+                                                "Cartes jouées dans ces tournois hors des extensions du format. Retire celles que tu n'as pas.")
         else:
             st.sidebar.caption("Pas d'autre carte permise : seuls les dresseurs de boutique s'ajoutent aux extensions.")
         rules = [r for r, on in (("aucun ex", row["no_ex"]), ("1 exemplaire par carte", row.get("singleton", False))) if on]
@@ -465,12 +488,30 @@ def reliability_tab(data: stats.Data) -> None:
     )
 
 
+def event_reliability_tab(res: events.EventAnalysis) -> None:
+    """D'où viennent les chiffres d'un événement, et ce qu'il faut en attendre."""
+    t, close = res.data.tournaments, res.close
+    st.markdown(
+        f"- **Duels** : {len(close)} tournoi{'s' if len(close) > 1 else ''} aux règles proches ({close['players'].sum()} joueurs), plus "
+        f"{len(t) - len(close)} tournois standard récents, où les mêmes decks jouent aussi des cartes interdites ici.\n"
+        + ("- **Adversaires** : ceux des tournois joués avec ces règles.\n" if res.exact else
+           "- **Adversaires** : une estimation, faute de tournoi joué avec ces règles. Moitié tournois aux règles proches, moitié decks "
+           "permis joués depuis la dernière extension. Les marges sont élargies pour en tenir compte.\n")
+        + "- **Decks possibles** : ceux qui ont au moins 8 listes sans carte interdite. Un deck tout neuf peut donc manquer, même s'il est bon.\n\n"
+        "Le classement passera tout seul aux vrais résultats si des tournois se jouent avec ces règles."
+    )
+
+
 def tournaments_tab(res: stats.Analysis) -> None:
-    t = res.data.tournaments.sort_values("date", ascending=False)
+    event = isinstance(res, events.EventAnalysis)
+    t = (res.close if event else res.data.tournaments).sort_values("date", ascending=False)
     st.dataframe(
         pd.DataFrame({"Date": t["date"].str[:10], "Tournoi": t["name"], "Joueurs": t["players"], "Decklists": t["decklists"]}),
         hide_index=True,
     )
+    if event:
+        st.caption(f"Tournois aux règles proches. S'y ajoutent {len(res.data.tournaments) - len(t)} tournois standard récents.")
+        return
     q = res.model.params
     st.caption(f"Les tournois récents comptent le plus : un résultat perd la moitié de son poids en {q.half_life:.0f} jours, "
                f"la popularité d'un deck en {q.meta_half_life:.0f} jours.")
@@ -491,6 +532,32 @@ def new_set_note(data: stats.Data) -> None:
     )
 
 
+def switch_mode(mode: str) -> None:
+    st.session_state["mode"] = mode
+
+
+def event_header(data: stats.Data, event: events.Event, res: events.EventAnalysis) -> None:
+    """Dates, cartes permises, et ce que vaut la réponse."""
+    st.caption(f"**{event.label}**, du {day(event.start)} au {day(event.end)}. Seules certaines cartes sont permises, pour tout le monde.")
+    if not res.exact:
+        st.info(
+            "Aucun tournoi ne s'est encore joué avec ces règles : ce deck est le meilleur pari d'après les tournois les plus proches, "
+            "avec une marge plus large qu'en classé.", icon="🎯",
+        )
+    names, labels = card_names(data), set_label(data.sets)
+    extras = events.extra_cards(event, data.prints)
+    shop = sorted(names[c] for c in res.allowed.always)
+    with st.expander("Cartes permises dans l'événement"):
+        st.markdown(
+            "\n".join(
+                [f"- Toutes les cartes de **{labels[s]}**" for s in event.sets]
+                + [f"- **Boutique** : {', '.join(shop)}", f"- **Promos** : {', '.join(names[c] for c in extras)}"]
+            )
+            + "\n\nLes autres versions de ces cartes sont permises aussi."
+            + (f" Source : [Pokékalos]({event.source})." if event.source else "")
+        )
+
+
 def main() -> None:
     st.set_page_config(page_title="PTCGP : le deck à jouer", page_icon="🃏", layout="centered", initial_sidebar_state="collapsed")
     path = data_path()
@@ -503,15 +570,25 @@ def main() -> None:
             st.error("Les données ne se téléchargent pas pour le moment. Recharge la page dans quelques minutes.")
             st.stop()
     data = load_data(path)
-    params = sidebar(data)
+    event = events.current_event(data, today())
+    params = sidebar(data, event)
     res = run(path, params["format_id"], params["sets"], params["event_promos"], params["removed"], params["tolerance"])
 
-    ranked = params["mode"] == CLASSE
-    st.title("Quel deck jouer en classé ?" if ranked else "Quel deck jouer dans ce format ?")
+    ranked, in_event = params["mode"] == CLASSE, params["mode"] == EVENEMENT
+    st.title({CLASSE: "Quel deck jouer en classé ?", EVENEMENT: "Quel deck pour l'événement\u00a0?"}.get(params["mode"], "Quel deck jouer dans ce format ?"))
     last = res.data.tournaments["date"].max() if len(res.data.tournaments) else None
-    st.caption(f"D'après {len(res.data.tournaments)} tournois, jusqu'au {day(last)}" + (" · mise à jour chaque jour" if online else ""))
+    count = f"{len(res.data.tournaments)} tournois"
+    if in_event:
+        close = len(res.close)
+        count = f"{close} tournoi{'s' if close > 1 else ''} aux règles proches et {len(res.data.tournaments) - close} tournois standard"
+    st.caption(f"D'après {count}, jusqu'au {day(last)}" + (" · mise à jour chaque jour" if online else ""))
     if ranked:
+        if event is not None:
+            st.button(f"🎯 Événement en cours : {event.label}. Voir le deck à jouer", on_click=switch_mode, args=(EVENEMENT,), key="to_event")
         new_set_note(data)
+    elif in_event:
+        st.button("← Revenir au classé", on_click=switch_mode, args=(CLASSE,), key="to_ranked")
+        event_header(data, event, res)
     else:
         label = data.formats.set_index("format_id").loc[params["format_id"], "label"]
         st.caption(f"Format « {label} » : les mêmes règles pour tout le monde, d'après ses propres tournois.")
@@ -537,7 +614,7 @@ def main() -> None:
         st.markdown(f"**{name}**")
         lists_tab(res, deck)
     with reliability:
-        reliability_tab(data)
+        event_reliability_tab(res) if in_event else reliability_tab(data)
     with tournaments:
         tournaments_tab(res)
     st.caption(CREDITS)

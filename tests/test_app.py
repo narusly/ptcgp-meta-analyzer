@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from synthetic import make_data, with_format, write_processed
+from synthetic import make_data, with_event, with_format, write_processed
 
 pytest.importorskip("streamlit")
 import streamlit as st  # noqa: E402
@@ -111,6 +111,34 @@ def test_rules_mode_uses_the_format_and_its_permitted_cards(app):
     cards.set_value([]).run()  # retirer la carte : seules les listes C sans elle comptent
     assert not app.exception
     assert table(app, "Victoire attendue").set_index("Deck").loc["Deck C", "Listes"] == 9
+
+
+def test_the_running_event_is_one_click_away(tmp_path, monkeypatch):
+    monkeypatch.setenv("PTCGP_PROCESSED", str(write_processed(with_event(make_data()), tmp_path / "processed")))
+    monkeypatch.setenv("PTCGP_NOW", "2027-01-02T12:00:00+00:00")
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception and at.title[0].value == "Quel deck jouer en classé ?"  # le classé reste l'accueil
+    at.button(key="to_event").click().run()
+    assert not at.exception and at.title[0].value == "Quel deck pour l'événement\u00a0?"
+    assert at.sidebar.radio[0].value == "Événement en cours"
+    assert any("du 01/01/2027 au 15/01/2027" in c.value for c in at.caption)
+    assert any("1 tournoi aux règles proches et 1 tournois standard" in c.value for c in at.caption)
+    assert any("Aucun tournoi ne s'est encore joué avec ces règles" in i.value for i in at.info)
+    assert "**C2 · Océans d'Argent**" in shown(at) and "**Boutique** : Recherches Professorales" in shown(at) and "**Promos** : Delta-fr" in shown(at)
+    assert set(table(at, "Victoire attendue")["Deck"]) == {"Bêta", "Gamma-fr"}  # Alpha n'est pas permis
+    assert "1 tournoi aux règles proches (24 joueurs)" in shown(at)
+    at.sidebar.multiselect[0].set_value([]).run()  # sans la promo : 3 listes Gamma en moins par tournoi
+    assert not at.exception and table(at, "Victoire attendue").set_index("Deck").loc["Gamma-fr", "Listes"] == 18
+    at.button(key="to_ranked").click().run()
+    assert not at.exception and at.title[0].value == "Quel deck jouer en classé ?"
+
+
+def test_a_finished_event_disappears(tmp_path, monkeypatch):
+    monkeypatch.setenv("PTCGP_PROCESSED", str(write_processed(with_event(make_data()), tmp_path / "processed")))
+    monkeypatch.setenv("PTCGP_NOW", "2027-01-15T07:00:00+00:00")
+    at = AppTest.from_file(str(APP), default_timeout=120).run()
+    assert not at.exception and not at.button
+    assert at.sidebar.radio[0].options == ["Classé", "Règles pour tout le monde"]
 
 
 def test_online_app_downloads_the_published_tables(tmp_path, monkeypatch):

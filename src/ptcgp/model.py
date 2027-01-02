@@ -258,14 +258,21 @@ def decayed_counts(deck: np.ndarray, day: np.ndarray, now: float, half_life: flo
     return np.bincount(deck[ok], 0.5 ** ((now - day[ok]) / half_life), size)
 
 
-def fit(g: Games, now: float | None = None, params: Params = STANDARD_PARAMS, steps: int = 3) -> Model:
-    """Ajuste le modèle avec les seuls tournois commencés avant ``now`` (défaut : tous)."""
+def fit(g: Games, now: float | None = None, params: Params = STANDARD_PARAMS, steps: int = 3,
+        popularity: np.ndarray | None = None, lasting: np.ndarray | None = None) -> Model:
+    """Ajuste le modèle avec les seuls tournois commencés avant ``now`` (défaut : tous).
+
+    Pour un événement (events.py) : ``popularity`` impose le nombre de joueurs attendu de chaque deck de
+    ``g.decks``, au lieu de le lire dans les tournois ; les matchs marqués ``lasting`` ne s'oublient pas."""
     size = len(g.decks)
     if now is None:
         now = float(g.e_day.max()) + 1e-6 if size else 0.0
     weight = decayed_counts(g.e_deck, g.e_day, now, params.half_life, params.lookback, size)
     current = decayed_counts(g.e_deck, g.e_day, now, params.meta_half_life, min(6 * params.meta_half_life, params.lookback), size)
-    tracked = np.flatnonzero((weight >= MIN_WEIGHT) | (current >= max(MIN_SHARE * current.sum(), 3)))
+    enough = max(MIN_SHARE * current.sum(), 3)
+    if popularity is not None:  # chaque deck attendu est suivi : les decks rares du standard n'en disent rien
+        current, enough = np.asarray(popularity, float), 1e-9
+    tracked = np.flatnonzero((weight >= MIN_WEIGHT) | (current >= enough))
     local = np.zeros(size, int)
     local[tracked] = np.arange(1, len(tracked) + 1)
     K = len(tracked) + 1
@@ -276,6 +283,8 @@ def fit(g: Games, now: float | None = None, params: Params = STANDARD_PARAMS, st
     a, b = a[duel], b[duel]
     wins, n, skill = (x[ok][duel] for x in (g.wins, g.n, g.skill))
     recency = 0.5 ** ((now - g.day[ok][duel]) / params.half_life)
+    if lasting is not None:
+        recency = np.where(lasting[ok][duel], 1.0, recency)
     sign = np.where(a < b, 1.0, -1.0)
     pairs, inv = np.unique(np.minimum(a, b) * K + np.maximum(a, b), return_inverse=True)
 
